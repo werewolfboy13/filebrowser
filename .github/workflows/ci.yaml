@@ -477,6 +477,11 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The tag that this run is for, which the first step of the job checked. Left to
+          # itself, GoReleaser takes the first of the commit's tags in Git's order of versions,
+          # which has v3.0.0-rc.1 before v3.0.0: with both on one commit, the run for v3.0.0
+          # would release the candidate again, and not the tag that the image was pushed under.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           # The binaries are built on the runner itself, in its own directories. Without this
           # flag they would carry the paths of those directories, and so the name of the
           # runner's account. The image needs nothing of the kind: it is built in containers.
