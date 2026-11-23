@@ -244,6 +244,12 @@ jobs:
       - name: Build Docker image
         if: env.DHI_LOGIN == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        # Left to itself, the action exports a record of the build, attaches it to the run as an
+        # artifact that every user of GitHub can download, and writes a summary of the build on
+        # the page of the run. Neither is wanted from this runner: what the build did is in its log.
+        env:
+          DOCKER_BUILD_SUMMARY: false
+          DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           context: .
           pull: true
@@ -443,6 +449,12 @@ jobs:
       # no release behind, and the job can simply run again.
       - name: Build and push Docker image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        # Left to itself, the action exports a record of the build, attaches it to the run as an
+        # artifact that every user of GitHub can download, and writes a summary of the build on
+        # the page of the run. Neither is wanted from this runner: what the build did is in its log.
+        env:
+          DOCKER_BUILD_SUMMARY: false
+          DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           context: .
           platforms: linux/amd64,linux/arm64
