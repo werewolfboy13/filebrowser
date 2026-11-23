@@ -44,16 +44,14 @@ jobs:
         if: always() && (steps.lint_pr_title.outputs.error_message != null)
         with:
           header: pr-title-lint-error
+          # The error message is not put in the comment: it quotes the title, and a title is
+          # free text that could close a code block and add markdown or mentions of its own.
           message: |
             Hey there and thank you for opening this pull request! 👋🏼
             
             We require pull request titles to follow the [Conventional Commits specification](https://www.conventionalcommits.org/en/v1.0.0/) and it looks like your proposed title needs to be adjusted.
 
-            Details:
-            
-            ```
-            ${{ steps.lint_pr_title.outputs.error_message }}
-            ```
+            The log of the "Validate Title" check on this pull request says what is wrong with the title.
 
       # Delete a previous comment when the issue has been resolved
       - if: ${{ steps.lint_pr_title.outputs.error_message == null }}
