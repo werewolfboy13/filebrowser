@@ -23,10 +23,13 @@ jobs:
     name: Validate Title
     # The same lines as every job of ci.yaml, which explains them: only with the repository
     # variable BUILD_RUNNER set, on the self-hosted runner it names, and only for a pull request
-    # from a branch of this repository. A pull request from a fork runs nothing.
+    # from a branch of this repository that its owner, a member or a collaborator opened. A pull
+    # request from a fork runs nothing, and neither does one that an app or a bot opened.
     if: >-
       vars.BUILD_RUNNER != '' &&
-      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))
     runs-on: [self-hosted, "${{ vars.BUILD_RUNNER || 'no-runner-configured' }}"]
     timeout-minutes: 5
     steps:

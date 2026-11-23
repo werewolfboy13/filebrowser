@@ -30,10 +30,12 @@ defaults:
 #
 #   if:       the repository variable BUILD_RUNNER is set (Settings, Secrets and variables,
 #             Actions, Variables), and the run comes from someone who may push to this repository:
-#             a push, or a pull request from a branch of this repository. A pull request from a
-#             fork runs nothing. Without the variable every job is skipped, so a repository whose
-#             runner is not set up runs nothing either. A job with more conditions has them after
-#             these, joined with `&&`.
+#             a push, or a pull request from a branch of this repository that its owner, a member
+#             or a collaborator opened. A pull request from a fork runs nothing, and neither does
+#             one that an app or a bot opened, such as Dependabot, whose association with the
+#             repository is none of those three. Without the variable every job is skipped, so a
+#             repository whose runner is not set up runs nothing either. A job with more
+#             conditions has them after these, joined with `&&`.
 #   runs-on:  the self-hosted runner that carries the label in BUILD_RUNNER. `self-hosted` is the
 #             label that every self-hosted runner has and that none of GitHub's own has, so no
 #             value of the variable sends a job to a runner of GitHub. The label after `||` is one
@@ -58,7 +60,9 @@ jobs:
     name: Lint Frontend
     if: >-
       vars.BUILD_RUNNER != '' &&
-      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))
     runs-on: [self-hosted, "${{ vars.BUILD_RUNNER || 'no-runner-configured' }}"]
     timeout-minutes: 15
     steps:
@@ -81,7 +85,9 @@ jobs:
     name: Test Frontend
     if: >-
       vars.BUILD_RUNNER != '' &&
-      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))
     runs-on: [self-hosted, "${{ vars.BUILD_RUNNER || 'no-runner-configured' }}"]
     timeout-minutes: 15
     steps:
@@ -104,7 +110,9 @@ jobs:
     name: Lint Backend
     if: >-
       vars.BUILD_RUNNER != '' &&
-      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))
     runs-on: [self-hosted, "${{ vars.BUILD_RUNNER || 'no-runner-configured' }}"]
     timeout-minutes: 20
     steps:
@@ -126,7 +134,9 @@ jobs:
     name: Test
     if: >-
       vars.BUILD_RUNNER != '' &&
-      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))
     runs-on: [self-hosted, "${{ vars.BUILD_RUNNER || 'no-runner-configured' }}"]
     timeout-minutes: 45
     steps:
@@ -144,7 +154,9 @@ jobs:
     name: Build
     if: >-
       vars.BUILD_RUNNER != '' &&
-      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))
     runs-on: [self-hosted, "${{ vars.BUILD_RUNNER || 'no-runner-configured' }}"]
     timeout-minutes: 30
     steps:
@@ -175,14 +187,15 @@ jobs:
     # A version tag is built by the release job.
     if: >-
       vars.BUILD_RUNNER != '' &&
-      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))) &&
       (github.event_name == 'pull_request' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/modernize')
     runs-on: [self-hosted, "${{ vars.BUILD_RUNNER || 'no-runner-configured' }}"]
     timeout-minutes: 45
     env:
       # The Dockerfile's base images need a login to dhi.io. A repository may not have the
-      # secrets for it, and a pull request that Dependabot opens is not given them: the image is
-      # then not built, and the job says so instead of failing.
+      # secrets for it: the image is then not built, and the job says so instead of failing.
       DHI_LOGIN: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
     steps:
       - name: No login for Docker Hardened Images
@@ -249,7 +262,9 @@ jobs:
     # a fork that was not set up publishes nothing.
     if: >-
       vars.BUILD_RUNNER != '' &&
-      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association))) &&
       github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.IMAGE_NAME != ''
     runs-on: [self-hosted, "${{ vars.BUILD_RUNNER || 'no-runner-configured' }}"]
     timeout-minutes: 90
