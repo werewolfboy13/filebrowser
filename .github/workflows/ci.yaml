@@ -458,6 +458,14 @@ jobs:
             org.opencontainers.image.version=${{ steps.image.outputs.version }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           tags: ${{ steps.image.outputs.tags }}
+      # Nothing after this step needs a login, so both end here and not only when the job ends:
+      # GoReleaser and what it downloads then run without the Docker Hub token in a file of the
+      # job. The login steps log out once more at the end of the job, which also covers a job
+      # that failed before this step.
+      - name: Log out of Docker Hub and Docker Hardened Images
+        run: |
+          docker logout
+          docker logout dhi.io
       # The release is created in this repository, with this job's token. GoReleaser is pinned
       # to one release, like the actions: this job may write to the repository and holds the
       # Docker Hub token, and with a range such as "~> v2" it would run whatever was released last.
