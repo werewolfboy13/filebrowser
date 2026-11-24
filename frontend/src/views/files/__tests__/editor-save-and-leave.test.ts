@@ -469,3 +469,92 @@ describe("Save, Close and Back in the editor", { timeout: 60_000 }, () => {
     expect(currentPath()).toBe("/files/a.txt");
   });
 });
+
+// A file whose text the server did not send: over 10 MB it is a "blob"
+// without content (a CSV file can still be asked for with ?edit=true), and a
+// user who may modify but not download gets no content at all. The editor
+// showed it empty, and Ctrl+S wrote that empty text over the file.
+describe(
+  "a file whose text the server did not send",
+  { timeout: 60_000 },
+  () => {
+    afterEach(async () => {
+      wrapper?.unmount();
+      wrapper = null;
+      sessionStorage.clear();
+      vi.mocked(buttons.success).mockClear();
+      await router.push("/login");
+    });
+
+    // What the page offers once the file has arrived, and what Ctrl+S sends.
+    async function offered() {
+      const preview = () => document.getElementById("preview") !== null;
+      await waitFor(() => expect(preview() || isAce()).toBe(true));
+      ctrlS();
+      await new Promise((r) => setTimeout(r, 100));
+      return {
+        preview: preview(),
+        editor: editorMounted(),
+        saveButton: saveButton() !== null,
+        puts,
+      };
+    }
+
+    it("a CSV file over 10 MB asked for with ?edit=true opens in the preview", async () => {
+      reset();
+      RESOURCES["/api/resources/big.csv"] = {
+        name: "big.csv",
+        path: "/big.csv",
+        type: "blob",
+        extension: ".csv",
+        isDir: false,
+        size: 11 * 1024 * 1024,
+        modified: "2026-11-18T10:00:00Z",
+      };
+      await open("/files/big.csv?edit=true");
+      expect(await offered()).toEqual({
+        preview: true,
+        editor: false,
+        saveButton: false,
+        puts: [],
+      });
+    });
+
+    it("a text file sent without its content opens in the preview", async () => {
+      reset();
+      // (undefined: left out of the JSON answer)
+      const withoutContent = {
+        ...RESOURCES["/api/resources/a.txt"],
+        content: undefined,
+      };
+      RESOURCES["/api/resources/a.txt"] = withoutContent;
+      await open("/files/a.txt");
+      expect(await offered()).toEqual({
+        preview: true,
+        editor: false,
+        saveButton: false,
+        puts: [],
+      });
+      expect(RESOURCES["/api/resources/a.txt"]).toEqual(withoutContent);
+    });
+
+    // The server leaves out the content of an empty file too.
+    it("an empty file still opens in the editor, and saves", async () => {
+      reset();
+      RESOURCES["/api/resources/empty.txt"] = {
+        ...file("empty.txt", ""),
+        content: undefined,
+      };
+      await open("/files/empty.txt");
+      const editor = await shownEditor("");
+      editor.setValue("now with text");
+      ctrlS();
+      await waitFor(() =>
+        expect(vi.mocked(buttons.success)).toHaveBeenCalled()
+      );
+      expect(puts).toEqual([
+        { url: "/api/resources/empty.txt", body: "now with text" },
+      ]);
+    });
+  }
+);

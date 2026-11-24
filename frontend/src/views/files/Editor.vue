@@ -100,6 +100,7 @@ import { inject, onBeforeUnmount, onMounted, ref, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 import { onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import { read, copy } from "@/utils/clipboard";
+import { hasText } from "@/utils/fileText";
 import {
   clearUnsavedSource,
   dropUnsaved,
@@ -192,8 +193,6 @@ onMounted(() => {
   window.addEventListener("beforeunload", handlePageChange);
   setUnsavedSource(unsavedSource);
 
-  const fileContent = fileStore.req?.content || "";
-
   watchEffect(async () => {
     if (isMarkdownFile && isPreview.value) {
       const new_value = editor.value?.getValue() || "";
@@ -209,7 +208,7 @@ onMounted(() => {
   configureAce();
 
   if (!layoutStore.loading) {
-    initEditor(fileContent);
+    initEditor(fileStore.req);
   } else {
     const unwatch = watchEffect(() => {
       // Initialize editor when layout is loaded
@@ -218,7 +217,7 @@ onMounted(() => {
           // the content just fetched, not the copy the store held when this
           // editor was mounted (e.g. the preview's, for "Edit as Text");
           // never once unmounted (ace.edit would take the next editor's form)
-          if (!unmounted) initEditor(fileStore.req?.content || "");
+          if (!unmounted) initEditor(fileStore.req);
           unwatch();
         }, 50);
       }
@@ -261,14 +260,19 @@ onBeforeRouteUpdate((to, from, next) => {
   });
 });
 
-const initEditor = (fileContent: string) => {
+const initEditor = (req: Resource | null) => {
+  // Only with the file's text (see hasText): without it the editor would show
+  // an empty text, and a save would write that over the file. No editor, no
+  // Save (nor Ctrl+S, nor a question on leaving).
+  if (req === null || !hasText(req)) return;
+  const fileContent = req.content ?? "";
   baseContent = fileContent;
   editor.value = ace.edit("editor", {
     value: fileContent,
     showPrintMargin: false,
-    readOnly: fileStore.req?.type === "textImmutable",
+    readOnly: req.type === "textImmutable",
     theme: getEditorTheme(authStore.user?.aceEditorTheme ?? ""),
-    mode: modelist.getModeForPath(fileStore.req!.name).mode,
+    mode: modelist.getModeForPath(req.name).mode,
     wrap: true,
     enableBasicAutocompletion: true,
     enableLiveAutocompletion: true,
