@@ -87,9 +87,9 @@ task docs:cli:generate
 
 ## Continuous Integration
 
-The workflows in [`.github/workflows`](.github/workflows) lint, test and build every push to `master` and `modernize`, and every pull request from a branch of this repository, whose title they check as well. They run on one self-hosted runner, and only for those who may push to the repository.
+The workflows in [`.github/workflows`](.github/workflows) lint, test and build every push to `master` and `modernize`, and pull requests from a branch of this repository, whose title they check as well. They run on one self-hosted runner, and only for a push, or for a pull request that the repository's owner, a member or a collaborator opened from one of its branches. A pull request that an app or a bot opened, such as Dependabot, runs nothing.
 
-**A pull request from a fork runs nothing.** It gets no result from the workflows until a maintainer has read it and pushed its branch to this repository, so check it yourself before you open it:
+**A pull request from a fork runs nothing.** It gets no result from the workflows until a maintainer has read it, pushed its branch to this repository and opened a pull request from there, so check it yourself before you open it:
 
 ```bash
 # The server, as the Lint Backend and Test jobs do. The linter is golangci-lint v2.15.0.
@@ -106,8 +106,9 @@ cd ..
 # The whole build, as the Build job does.
 task build
 
-# The image, as the Build Docker image job does. It needs Docker and nothing else, and runs
-# the tests of the server and the web client in the build, but neither linter.
+# The image, as the Build Docker image job does. It needs Docker, and a login to dhi.io with a
+# Docker Hub account (`docker login dhi.io`): the base images are Docker Hardened Images. It
+# runs the tests of the server and the web client in the build, but neither linter.
 task build:docker
 ```
 
@@ -115,9 +116,13 @@ The title of a pull request follows [Conventional Commits](https://www.conventio
 
 ### The Runner
 
-This part is for maintainers. Every job of both workflows runs on the self-hosted runner whose label is in the repository variable `BUILD_RUNNER`, and on no runner of GitHub. While the variable is not set, every job is skipped. A job also runs only for a push, or for a pull request from a branch of this repository.
+This part is for maintainers. Every job of both workflows runs on the self-hosted runner whose label is in the repository variable `BUILD_RUNNER`, and on no runner of GitHub. While the variable is not set, every job is skipped. That holds for the workflow files since the commit `a9022817`: the [README](README.md#maintainer-notes-releasing) says what the older copies in the repository's history would still do, and lists the settings and the steps that set the runner up, in order.
 
-**The conditions do not protect the runner by themselves.** They are in the workflow files, and a pull request from a fork runs the workflow files as it has changed them. What keeps such a pull request off the runner is the repository's setting that a maintainer approves the workflow runs of all outside contributors (Settings, Actions, General, "Approval for running fork pull request workflows from contributors": "Require approval for all external contributors"), together with never approving a run of a pull request that changes anything in `.github/`. A runner that is thrown away after each job, or that runs each job in a container or a virtual machine of its own, limits what a wrong approval can do. Read a contributor's changes before pushing their branch to this repository too: there its jobs run on the runner, with the Docker Hub token.
+A job also runs only for a push, or for a pull request from a branch of this repository that the repository's owner, a member or a collaborator opened. What counts is who opened the pull request, not who pushed to its branch since. The title of a pull request is checked by the copy of [`lint-pr.yaml`](.github/workflows/lint-pr.yaml) on the default branch, whichever branch the pull request is for.
+
+**The conditions do not protect the runner by themselves.** They are in the workflow files, and a pull request from a fork runs the workflow files as it has changed them. What keeps such a pull request off the runner is the repository's setting that a maintainer approves the workflow runs of all outside contributors (Settings, Actions, General, "Approval for running fork pull request workflows from contributors": "Require approval for all external contributors"), together with never giving that approval: with the workflow files as they are, a pull request from a fork runs nothing, so an approval can only ever run workflow code that the pull request has changed. Read a contributor's changes before pushing their branch to this repository too: there its jobs run on the runner, with the Docker Hub token.
+
+**Nor does the runner protect the machine it is on.** GitHub's own advice is that self-hosted runners should almost never be used for public repositories ([Hardening for self-hosted runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners)). Every job here has Docker, and with it root on the machine. The runner keeps its disk from one job to the next. And the jobs run the code of the project's dependencies: the linters, the test runners and the build tools, and what those depend on. So whatever gets to run in one job, through a dependency or a wrong approval, can stay for the jobs after it, and reaches everything else on the machine. Give this repository's runner a machine or a virtual machine of its own, not one that also runs the deploys of another repository, and ideally runners that take one job and are then thrown away. If the machine has to be shared, give this runner an operating system user of its own, with rootless Docker. Whether the release job can register its emulator under rootless Docker has not been tried: where it cannot, an administrator installs the emulator on the machine, and the "Set up QEMU" step is taken out.
 
 The runner needs:
 
@@ -125,12 +130,14 @@ The runner needs:
 - **`bash`, `git`, `tar`, `gzip` and `find`.**
 - **A C compiler and the headers of the C library**, such as the `gcc` and `libc6-dev` packages: `go test --race` needs them.
 - **Docker, which the runner's account may use**, through the default socket or the one in `DOCKER_HOST`. The jobs keep Docker's settings in a directory of their own, so that no login stays in `~/.docker/config.json`: a Docker context chosen there is not seen, and Buildx has to be installed for every user, as the `docker-buildx-plugin` package does, not only in `~/.docker/cli-plugins`.
-- **Permission to start privileged containers.** Buildx's builder is one. The release job builds the image for `linux/amd64` and `linux/arm64`, and registers the QEMU emulators for the platform that is not the runner's own with the kernel, from another one.
+- **Permission to start privileged containers.** Buildx's builder is one. The release job builds the image for `linux/amd64` and `linux/arm64`, and registers the QEMU emulator for `arm64`, the platform that is not the runner's own, with the kernel, from another one. The workflow pins the images of both to a digest.
 - **Access to the internet**: GitHub, Docker Hub, `dhi.io`, the Go module proxy, the npm registry, and the places that Go and Node.js are downloaded from.
 
 Go, Node.js, pnpm, Task, golangci-lint and GoReleaser do not have to be installed: the jobs fetch the versions they need.
 
-What an account that may use Docker can do on a machine, a job can do: treat the runner's account as one with root. The jobs leave no login behind, and remove the Buildx builder they start, which is named `filebrowser-ci-` and the number of the run. They do keep what makes the next job faster, in the runner's directories and in the home directory of its account: the versions of Go and Node.js, the Go modules and the build cache, the pnpm store, the linter's cache, and the images of BuildKit and of the emulators. These grow with every new version, so clear them from time to time. The log of every run is public, and shows the name of the runner and the paths of its directories.
+What an account that may use Docker can do on a machine, a job can do: treat the runner's account as one with root. The jobs leave no login behind, and remove the Buildx builder they start, which is named `filebrowser-ci-` and the number of the run. They do keep what makes the next job faster, in the runner's directories and in the home directory of its account: the versions of Go and Node.js, the Go modules and the build cache, the pnpm store, the linter's cache, and the images of BuildKit and of the emulators. These grow with every new version, so clear them from time to time.
+
+The log of every run is public. It shows the name of the runner, the host name of the machine and the paths of the runner's directories. In the jobs that build the image it also shows what `docker version` and `docker info` say about the machine's Docker daemon, such as its version, how many containers and images it has, its registry mirrors and its proxy settings: the Docker actions print that, and have no setting to leave it out. The record of the build that they would attach to every run, and their summary of it, are turned off in the workflow.
 
 ## Release
 

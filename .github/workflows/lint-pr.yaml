@@ -23,10 +23,13 @@ jobs:
     name: Validate Title
     # The same lines as every job of ci.yaml, which explains them: only with the repository
     # variable BUILD_RUNNER set, on the self-hosted runner it names, and only for a pull request
-    # from a branch of this repository. A pull request from a fork runs nothing.
+    # from a branch of this repository that its owner, a member or a collaborator opened. A pull
+    # request from a fork runs nothing, and neither does one that an app or a bot opened.
     if: >-
       vars.BUILD_RUNNER != '' &&
-      (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name == 'push' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))
     runs-on: [self-hosted, "${{ vars.BUILD_RUNNER || 'no-runner-configured' }}"]
     timeout-minutes: 5
     steps:
@@ -41,16 +44,14 @@ jobs:
         if: always() && (steps.lint_pr_title.outputs.error_message != null)
         with:
           header: pr-title-lint-error
+          # The error message is not put in the comment: it quotes the title, and a title is
+          # free text that could close a code block and add markdown or mentions of its own.
           message: |
             Hey there and thank you for opening this pull request! 👋🏼
             
             We require pull request titles to follow the [Conventional Commits specification](https://www.conventionalcommits.org/en/v1.0.0/) and it looks like your proposed title needs to be adjusted.
 
-            Details:
-            
-            ```
-            ${{ steps.lint_pr_title.outputs.error_message }}
-            ```
+            The log of the "Validate Title" check on this pull request says what is wrong with the title.
 
       # Delete a previous comment when the issue has been resolved
       - if: ${{ steps.lint_pr_title.outputs.error_message == null }}
