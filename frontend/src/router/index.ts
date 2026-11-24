@@ -195,7 +195,8 @@ router.beforeResolve(async (to, from) => {
     }
   }
 
-  if (to.path.endsWith("/login") && authStore.isLoggedIn) {
+  // the login route itself, not any path ending in /login (a file named so)
+  if (to.name === "Login" && authStore.isLoggedIn) {
     return { path: "/files/" };
   }
 
