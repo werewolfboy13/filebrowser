@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -284,8 +285,8 @@ func readListenRecord(path string) (*listenRecord, bool) {
 // another did not come from one.
 //
 // For a host name, it also returns the addresses of the name that are this
-// machine's. A name can stand for other machines as well, and the health
-// command is to connect to none of those: see healthTarget.
+// machine's, each of them once. A name can stand for other machines as well,
+// and the health command is to connect to none of those: see healthTarget.
 func localAddresses(address string) (ofName []string, local bool) {
 	host := strings.TrimSuffix(strings.TrimPrefix(address, "["), "]")
 	if host == "" || strings.EqualFold(host, "localhost") {
@@ -308,7 +309,10 @@ func localAddresses(address string) (ofName []string, local bool) {
 		return nil, false
 	}
 	for _, ip := range ips {
-		if isLocalIP(ip) {
+		// Each address once, however often the name has it: they are all
+		// connected to at the same time (dialFirst), and the server would
+		// get a second connection that is closed unused.
+		if isLocalIP(ip) && !slices.Contains(ofName, ip.String()) {
 			ofName = append(ofName, ip.String())
 		}
 	}
