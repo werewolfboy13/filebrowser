@@ -110,7 +110,7 @@ func TestHealthTargetFrom(t *testing.T) {
 		},
 		"every IPv6 address": {
 			args: []string{"--address", "[::]", "--port", "80"},
-			want: healthTarget{url: "http://[::1]:80/health"},
+			want: healthTarget{url: "http://localhost:80/health"},
 		},
 		"an IPv6 address": {
 			args: []string{"--address", "[fd00::1]", "--port", "80"},
@@ -504,6 +504,41 @@ func TestHealthGivesUpOnAServerThatDoesNotAnswer(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the check is still waiting for an answer")
+	}
+}
+
+// A server on [::] listens for IPv4 as well: Go opens such a listener for
+// both. Where this machine has no ::1 (a container started with
+// net.ipv6.conf.all.disable_ipv6=1), or where ::1 does not answer, the server
+// is up and answers on 127.0.0.1. The check went to ::1 alone, and reported
+// such a server as unhealthy for as long as it ran. The listener here is the
+// side of such a server that is left: nothing listens on ::1 at its port.
+func TestHealthOfAServerOnEveryIPv6AddressReachesItsIPv4Side(t *testing.T) {
+	// Not the machine's own configuration.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(envConfig, "")
+
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: healthyHandler("/health"), ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(listener) }()
+	defer srv.Close()
+
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runHealthTestCmd("--address", "[::]", "--port", port); err != nil {
+		t.Errorf("the check of a server on [::] that answers on 127.0.0.1 failed: %v", err)
+	}
+
+	// And it still fails when the server is gone.
+	srv.Close()
+	if err := runHealthTestCmd("--address", "[::]", "--port", port); err == nil {
+		t.Error("expected an error: the server no longer listens")
 	}
 }
 

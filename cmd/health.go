@@ -199,13 +199,16 @@ func healthTargetFor(listen listenSettings) healthTarget {
 	// configured in brackets.
 	host := strings.TrimSuffix(strings.TrimPrefix(listen.address, "["), "]")
 	switch host {
-	case "":
-		// The server listens on every address.
+	case "", "::":
+		// The server listens on every address. On [::] too, which Go opens
+		// for IPv4 as well: where IPv6 is switched off, or ::1 does not
+		// answer, such a server is up and answers on 127.0.0.1. localhost
+		// stands for both, and Go's dialer goes on to the next address of a
+		// name when one fails, or after a moment when one does not answer.
+		// ::1 alone reported that server as unhealthy.
 		host = "localhost"
 	case "0.0.0.0":
 		host = "127.0.0.1"
-	case "::":
-		host = "::1"
 	}
 
 	return healthTarget{url: scheme + "://" + net.JoinHostPort(host, listen.port) + path}

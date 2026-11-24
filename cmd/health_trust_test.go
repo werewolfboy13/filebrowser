@@ -128,7 +128,7 @@ func TestHealthIgnoresARecordItCannotTrust(t *testing.T) {
 		for address, want := range map[string]string{
 			"":          "http://localhost:9000/health",
 			"0.0.0.0":   "http://127.0.0.1:9000/health",
-			"[::]":      "http://[::1]:9000/health",
+			"[::]":      "http://localhost:9000/health",
 			"localhost": "http://localhost:9000/health",
 			"127.0.0.2": "http://127.0.0.2:9000/health",
 			"[::1]":     "http://[::1]:9000/health",
