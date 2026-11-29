@@ -80,7 +80,7 @@ The path starts with a slash. One at the end makes no difference: `/files/` is t
 
 `compose.caddy.yaml` gives the path to File Browser, which then makes its links with it in front. Caddy does not have to know it: it passes the path on as it is, and its health check asks File Browser for `/health`, which File Browser answers without the path in front as well.
 
-File Browser does not refuse a request that comes without the path, and Caddy passes on every request, so the rest of the site shows File Browser as well. To keep it to its path, or to serve something else on the same name next to it, the Caddyfile has to say which requests go where. A comment at its end shows how.
+File Browser does not refuse a request that comes without the path, and Caddy passes on every request, so the rest of the site shows File Browser as well. To keep it to its path, or to serve something else on the same name next to it, the Caddyfile has to say which requests go where. A comment at its end shows how. Whatever else is served on the same name can read File Browser's session, because a browser keeps it for the name and not for the path: serve only what you trust there, or give File Browser a name of its own.
 
 ### The Address of the Client
 
@@ -110,7 +110,7 @@ That address is only as good as what Docker gives to Caddy:
   - What is logged of a request: its method, the name of the site, the path, the address and port of the client, the versions of HTTP and TLS, the status and the error. The path has the names of folders and files in it, up to the first name with `share` or `public` in it.
 
   An access log that is turned on with the one word `log` in the site block goes through the same filter. A `log` with a block of its own (`log { ... }`), whatever is in it, does not, and the error entries then go to it as well: give that block the `format filter` lines of the Caddyfile. The filter was tried with Caddy's `debug` option for the Caddyfile as it is. Other directives may log a field that it does not know.
-- **No health check for the Caddy container.** The image has no shell and no program that could ask Caddy how it is, so Docker shows it as running, never as healthy. Caddy asks File Browser for `/health` every 5 seconds, and answers `502` or `503` itself while File Browser is down.
+- **No health check for the Caddy container.** The image has no shell and no program that could ask Caddy how it is, so Docker shows it as running, never as healthy. `docker compose up --wait` therefore reports the container as healthy, and succeeds, even while Caddy starts over and over on a Caddyfile that it cannot read: `docker compose ps` then shows it as restarting, and `docker compose logs caddy` says why. Caddy asks File Browser for `/health` every 5 seconds, and answers `502` or `503` itself while File Browser is down.
 - **Browsers remember HTTPS for a year.** For every name but `localhost`, Caddy sends the `Strict-Transport-Security` header, and a browser that has seen it does not use plain HTTP for that name until a year has passed.
 - **The image is not pinned to a version.** `dhi.io/caddy:2` is the latest Caddy 2, like the tags that the Dockerfile builds on. `docker compose -f compose.yaml -f compose.caddy.yaml pull caddy` gets the current one.
 

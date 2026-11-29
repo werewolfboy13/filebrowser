@@ -153,7 +153,8 @@
 #
 # To keep File Browser to its path, or to serve something else on the same name, put the
 # reverse_proxy block above into a handle block for that path, and give the rest another one.
-# It is handle and not handle_path: File Browser takes the path off itself.
+# It is handle and not handle_path: File Browser takes the path off itself. What is served on the
+# same name can read File Browser's session in the browser, so it has to be something you trust.
 #
 #	@filebrowser path /files /files/*
 #	handle @filebrowser {
