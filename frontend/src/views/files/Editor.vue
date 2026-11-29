@@ -277,10 +277,13 @@ const askBeforeLeaving = (next: NavigationGuardNext) => {
 
   const navigation = navigations;
   // the navigation that asked is still the router's (not dropped for a
-  // newer one, nor gone with the editor after a logout): next(false) to a
-  // dropped one would abort it, and the router would then step the history
-  // of a dropped Back forward again
-  const stillAsking = () => !unmounted && navigation === navigations;
+  // newer one): next(false) to a dropped one would abort it, and the router
+  // would then step the history of a dropped Back forward again. A logout
+  // to the login page is such a newer one (it reaches these guards, the
+  // editor still mounted when it starts); one to an outside logout page
+  // unmounts the editor without a navigation, but closes every question
+  // first, and a closed question answers nothing.
+  const stillAsking = () => navigation === navigations;
   // This question only, closed here (a page outside the files may not close
   // it), not whichever is on top: another may have been asked since.
   const id = layoutStore.showHover({
