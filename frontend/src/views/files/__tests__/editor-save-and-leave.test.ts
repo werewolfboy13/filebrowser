@@ -47,7 +47,18 @@ vi.mock("@/router", async () => {
         component: () => import("@/views/Files.vue"),
         meta: { requiresAuth: true },
       },
-      { path: "/login", component: { render: () => h("p", "login") } },
+      {
+        path: "/login",
+        name: "Login",
+        component: { render: () => h("p", "login") },
+      },
+      // outside the files: a jump in the history can lead here
+      {
+        path: "/settings",
+        component: { render: () => h("p", { id: "settings" }, "settings") },
+        meta: { requiresAuth: true },
+      },
+      { path: "/403", component: { render: () => h("p", "forbidden") } },
     ],
   });
   return { default: router, router };
@@ -77,7 +88,8 @@ import router from "@/router";
 import i18n from "@/i18n";
 import Prompts from "@/components/prompts/Prompts.vue";
 import buttons from "@/utils/buttons";
-import { parseToken } from "@/utils/auth";
+import { logout, parseToken } from "@/utils/auth";
+import { useAuthStore } from "@/stores/auth";
 import { useLayoutStore } from "@/stores/layout";
 import { fingerprint } from "@/utils/unsavedEdit";
 
@@ -453,19 +465,339 @@ describe("Save, Close and Back in the editor", { timeout: 60_000 }, () => {
     reset();
     await open("/files/a.txt");
     const editor = await shownEditor("the content of a");
-    editor.navigateFileEnd();
-    editor.execCommand("insertstring", "x");
-    editor.execCommand("insertstring", "y");
-    ctrlS();
-    await waitFor(() => expect(vi.mocked(buttons.success)).toHaveBeenCalled());
-    expect(puts).toEqual([
-      { url: "/api/resources/a.txt", body: "the content of axy" },
-    ]);
-    // Ace adds a key typed soon after the last ones to the same undo step
-    editor.execCommand("insertstring", "z");
+    // Ace adds a key typed within 2 s of the last ones to the same undo
+    // step, by Date.now(): the clock stands still for the three keys, or a
+    // slow builder would start a new step by itself and the test would pass
+    // without the fix.
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    try {
+      editor.navigateFileEnd();
+      editor.execCommand("insertstring", "x");
+      editor.execCommand("insertstring", "y");
+      ctrlS();
+      await waitFor(() =>
+        expect(vi.mocked(buttons.success)).toHaveBeenCalled()
+      );
+      expect(puts).toEqual([
+        { url: "/api/resources/a.txt", body: "the content of axy" },
+      ]);
+      editor.execCommand("insertstring", "z");
+    } finally {
+      now.mockRestore();
+    }
     expect(editor.getValue()).toBe("the content of axyz");
     escape();
     expect(promptNames()).toEqual(["discardEditorChanges"]);
     expect(currentPath()).toBe("/files/a.txt");
   });
 });
+
+// A file whose text the server did not send: over 10 MB it is a "blob"
+// without content (a CSV file can still be asked for with ?edit=true), and a
+// user who may modify but not download gets no content at all. The editor
+// showed it empty, and Ctrl+S wrote that empty text over the file.
+describe(
+  "a file whose text the server did not send",
+  { timeout: 60_000 },
+  () => {
+    afterEach(async () => {
+      wrapper?.unmount();
+      wrapper = null;
+      sessionStorage.clear();
+      vi.mocked(buttons.success).mockClear();
+      await router.push("/login");
+    });
+
+    // What the page offers once the file has arrived, and what Ctrl+S sends.
+    async function offered() {
+      const preview = () => document.getElementById("preview") !== null;
+      await waitFor(() => expect(preview() || isAce()).toBe(true));
+      ctrlS();
+      await new Promise((r) => setTimeout(r, 100));
+      return {
+        preview: preview(),
+        editor: editorMounted(),
+        saveButton: saveButton() !== null,
+        puts,
+      };
+    }
+
+    it("a CSV file over 10 MB asked for with ?edit=true opens in the preview", async () => {
+      reset();
+      RESOURCES["/api/resources/big.csv"] = {
+        name: "big.csv",
+        path: "/big.csv",
+        type: "blob",
+        extension: ".csv",
+        isDir: false,
+        size: 11 * 1024 * 1024,
+        modified: "2026-11-18T10:00:00Z",
+      };
+      await open("/files/big.csv?edit=true");
+      expect(await offered()).toEqual({
+        preview: true,
+        editor: false,
+        saveButton: false,
+        puts: [],
+      });
+    });
+
+    it("a text file sent without its content opens in the preview", async () => {
+      reset();
+      // (undefined: left out of the JSON answer)
+      const withoutContent = {
+        ...RESOURCES["/api/resources/a.txt"],
+        content: undefined,
+      };
+      RESOURCES["/api/resources/a.txt"] = withoutContent;
+      await open("/files/a.txt");
+      expect(await offered()).toEqual({
+        preview: true,
+        editor: false,
+        saveButton: false,
+        puts: [],
+      });
+      expect(RESOURCES["/api/resources/a.txt"]).toEqual(withoutContent);
+    });
+
+    // The server leaves out the content of an empty file too.
+    it("an empty file still opens in the editor, and saves", async () => {
+      reset();
+      RESOURCES["/api/resources/empty.txt"] = {
+        ...file("empty.txt", ""),
+        content: undefined,
+      };
+      await open("/files/empty.txt");
+      const editor = await shownEditor("");
+      editor.setValue("now with text");
+      ctrlS();
+      await waitFor(() =>
+        expect(vi.mocked(buttons.success)).toHaveBeenCalled()
+      );
+      expect(puts).toEqual([
+        { url: "/api/resources/empty.txt", body: "now with text" },
+      ]);
+    });
+  }
+);
+
+// Leaving the files altogether (Files.vue unmounted, and the Editor with it)
+// with unsaved text: a jump in the history to the settings (the Back
+// button's history menu, Forward), Back again after Cancel in the question
+// the first Back asked, or the sidebar's Settings button, still reachable by
+// the keyboard behind the editor. Nothing asked, and the text was lost.
+describe("leaving the files with unsaved text", { timeout: 60_000 }, () => {
+  afterEach(async () => {
+    putStatus = 200;
+    wrapper?.unmount();
+    wrapper = null;
+    sessionStorage.clear();
+    vi.mocked(buttons.success).mockClear();
+    useLayoutStore().prompts.splice(0);
+    await router.push("/login");
+  });
+
+  // The route and the question once the navigation has asked or gone.
+  async function leaving(to: () => unknown) {
+    void to();
+    await waitFor(() =>
+      expect(
+        promptNames().length > 0 || !currentPath().startsWith("/files")
+      ).toBe(true)
+    );
+    return { route: currentPath(), prompts: promptNames() };
+  }
+
+  it("a jump to the settings asks first; Discard then leaves", async () => {
+    reset();
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    expect(await leaving(() => router.push("/settings"))).toEqual({
+      route: "/files/a.txt",
+      prompts: ["discardEditorChanges"],
+    });
+    button("Discard").click();
+    await waitFor(() => expect(currentPath()).toBe("/settings"));
+    expect(promptNames()).toEqual([]);
+    expect(puts).toEqual([]);
+  });
+
+  it("'Save changes' saves, then leaves", async () => {
+    reset();
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    expect(await leaving(() => router.push("/settings"))).toEqual({
+      route: "/files/a.txt",
+      prompts: ["discardEditorChanges"],
+    });
+    await saveChanges();
+    await waitFor(() => expect(currentPath()).toBe("/settings"));
+    expect(promptNames()).toEqual([]);
+    expect(puts).toEqual([
+      { url: "/api/resources/a.txt", body: "precious edits of a" },
+    ]);
+  });
+
+  it("Back, Cancel, Back again out of the files: the second Back asks too", async () => {
+    reset();
+    // the settings, then the folder, then the file
+    await open("/settings");
+    await router.push("/files/");
+    await router.push("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    expect(await leaving(() => router.back())).toEqual({
+      route: "/files/a.txt",
+      prompts: ["discardEditorChanges"],
+    });
+    // Cancel: keep editing
+    button("Cancel").click();
+    expect(promptNames()).toEqual([]);
+    expect(await leaving(() => router.back())).toEqual({
+      route: "/files/a.txt",
+      prompts: ["discardEditorChanges"],
+    });
+    expect(ace.edit(editorEl()!).getValue()).toBe("precious edits of a");
+  });
+
+  // Never in the way of a logout, nor of the login page.
+  it("a forced logout reaches the login page, and keeps the text", async () => {
+    reset();
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    logout(undefined, useAuthStore().jwt);
+    await waitFor(() => expect(router.currentRoute.value.path).toBe("/login"));
+    expect(promptNames()).toEqual([]);
+    expect(kept()).toEqual([
+      {
+        path: "/files/a.txt",
+        content: "precious edits of a",
+        base: fingerprint("the content of a"),
+      },
+    ]);
+  });
+
+  it("a deliberate logout reaches the login page", async () => {
+    reset();
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    logout();
+    await waitFor(() => expect(router.currentRoute.value.path).toBe("/login"));
+    expect(promptNames()).toEqual([]);
+  });
+
+  // The router sends a user who may not see a page on to /403 (an admin's
+  // settings page left in the history): Discard was the answer for that
+  // navigation, the question does not ask again.
+  it("Discard, then the router sends on elsewhere: asked once", async () => {
+    reset();
+    const removeGuard = router.beforeResolve((to) =>
+      to.path === "/settings" ? { path: "/403" } : undefined
+    );
+    try {
+      await open("/files/a.txt");
+      const editor = await shownEditor("the content of a");
+      editor.setValue("precious edits of a");
+      expect(await leaving(() => router.push("/settings"))).toEqual({
+        route: "/files/a.txt",
+        prompts: ["discardEditorChanges"],
+      });
+      button("Discard").click();
+      await waitFor(() => expect(currentPath()).not.toBe("/files/a.txt"));
+      await new Promise((r) => setTimeout(r, 100));
+      expect({ route: currentPath(), prompts: promptNames() }).toEqual({
+        route: "/403",
+        prompts: [],
+      });
+      expect(puts).toEqual([]);
+    } finally {
+      removeGuard();
+    }
+  });
+
+  // The router sends a logged-in user on from the login page to the files,
+  // where the question within the files asks: once, not twice.
+  it("Back to the login page asks once; Discard goes to the folder", async () => {
+    reset();
+    const removeGuard = router.beforeResolve((to) =>
+      to.name === "Login" && useAuthStore().isLoggedIn
+        ? { path: "/files/" }
+        : undefined
+    );
+    try {
+      await open("/files/a.txt");
+      const editor = await shownEditor("the content of a");
+      editor.setValue("precious edits of a");
+      expect(await leaving(() => router.push("/login"))).toEqual({
+        route: "/files/a.txt",
+        prompts: ["discardEditorChanges"],
+      });
+      button("Discard").click();
+      await waitFor(() => expect(currentPath()).toBe("/files/"));
+      await new Promise((r) => setTimeout(r, 100));
+      expect({ route: currentPath(), prompts: promptNames() }).toEqual({
+        route: "/files/",
+        prompts: [],
+      });
+    } finally {
+      removeGuard();
+    }
+  });
+});
+
+// The session ends (another request refused, or the inactivity logout)
+// while a PUT sent before is on its way, and the PUT then succeeds. The
+// logout kept the editor's text, including what was typed after Save; the
+// save, answered once the editor was gone, dropped it, and the file holds
+// only the saved part.
+describe(
+  "a forced logout while a save is on its way",
+  { timeout: 60_000 },
+  () => {
+    afterEach(async () => {
+      hold.path = "";
+      hold.method = "GET";
+      hold.release();
+      wrapper?.unmount();
+      wrapper = null;
+      sessionStorage.clear();
+      vi.mocked(buttons.success).mockClear();
+      useLayoutStore().prompts.splice(0);
+      await router.push("/login");
+    });
+
+    it("keeps the text typed after Save", async () => {
+      reset();
+      await open("/files/a.txt");
+      const editor = await shownEditor("the content of a");
+      editor.setValue("saved text");
+      hold.method = "PUT";
+      hold.path = "/api/resources/a.txt";
+      ctrlS();
+      editor.navigateFileEnd();
+      editor.insert(", typed meanwhile");
+      logout(undefined, useAuthStore().jwt);
+      await waitFor(() =>
+        expect(router.currentRoute.value.path).toBe("/login")
+      );
+      const typed = {
+        path: "/files/a.txt",
+        content: "saved text, typed meanwhile",
+        base: fingerprint("the content of a"),
+      };
+      expect(kept()).toEqual([typed]);
+      // the server answers the save
+      hold.path = "";
+      hold.release();
+      await waitFor(() =>
+        expect(vi.mocked(buttons.success)).toHaveBeenCalled()
+      );
+      expect(RESOURCES["/api/resources/a.txt"].content).toBe("saved text");
+      expect(kept()).toEqual([typed]);
+    });
+  }
+);

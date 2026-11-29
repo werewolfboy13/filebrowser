@@ -98,8 +98,15 @@ import { marked } from "marked";
 import markedKatex from "marked-katex-extension";
 import { inject, onBeforeUnmount, onMounted, ref, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
-import { onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  useRoute,
+  useRouter,
+  type NavigationGuardNext,
+} from "vue-router";
 import { read, copy } from "@/utils/clipboard";
+import { hasText } from "@/utils/fileText";
 import {
   clearUnsavedSource,
   dropUnsaved,
@@ -192,8 +199,6 @@ onMounted(() => {
   window.addEventListener("beforeunload", handlePageChange);
   setUnsavedSource(unsavedSource);
 
-  const fileContent = fileStore.req?.content || "";
-
   watchEffect(async () => {
     if (isMarkdownFile && isPreview.value) {
       const new_value = editor.value?.getValue() || "";
@@ -209,7 +214,7 @@ onMounted(() => {
   configureAce();
 
   if (!layoutStore.loading) {
-    initEditor(fileContent);
+    initEditor(fileStore.req);
   } else {
     const unwatch = watchEffect(() => {
       // Initialize editor when layout is loaded
@@ -218,7 +223,7 @@ onMounted(() => {
           // the content just fetched, not the copy the store held when this
           // editor was mounted (e.g. the preview's, for "Edit as Text");
           // never once unmounted (ace.edit would take the next editor's form)
-          if (!unmounted) initEditor(fileStore.req?.content || "");
+          if (!unmounted) initEditor(fileStore.req);
           unwatch();
         }, 50);
       }
@@ -234,7 +239,8 @@ onBeforeUnmount(() => {
   editor.value?.destroy();
 });
 
-onBeforeRouteUpdate((to, from, next) => {
+// Leaving this file with unsaved changes (Back, Forward, a link): ask.
+const askBeforeLeaving = (next: NavigationGuardNext) => {
   if (isClean()) {
     next();
 
@@ -243,8 +249,14 @@ onBeforeRouteUpdate((to, from, next) => {
 
   layoutStore.showHover({
     prompt: "discardEditorChanges",
+    // closed here, not left to the page that comes next (one outside the
+    // files may not close it)
     confirm: (event: Event) => {
       event.preventDefault();
+      // discarded, as Close's Discard does: if the router sends this
+      // navigation on elsewhere (to /403, say), it does not ask again
+      editor.value?.session.getUndoManager().reset();
+      layoutStore.closeHovers();
       next();
     },
     saveAction: async () => {
@@ -256,19 +268,40 @@ onBeforeRouteUpdate((to, from, next) => {
         next(false);
         return;
       }
+      layoutStore.closeHovers();
       next();
     },
   });
+};
+
+// To another file or folder.
+onBeforeRouteUpdate((to, from, next) => askBeforeLeaving(next));
+// Out of the files altogether (a jump in the history to the settings, say),
+// but never in the way of a logout: the session is over (a forced logout has
+// kept the text already, see utils/unsavedEdit, and a deliberate one drops
+// it). Nor of the login page: the router sends a logged-in user on from
+// there to /files/, and the question above asks then, once.
+onBeforeRouteLeave((to, from, next) => {
+  if (!authStore.isLoggedIn || to.name === "Login") {
+    next();
+    return;
+  }
+  askBeforeLeaving(next);
 });
 
-const initEditor = (fileContent: string) => {
+const initEditor = (req: Resource | null) => {
+  // Only with the file's text (see hasText): without it the editor would show
+  // an empty text, and a save would write that over the file. No editor, no
+  // Save (nor Ctrl+S, nor a question on leaving).
+  if (req === null || !hasText(req)) return;
+  const fileContent = req.content ?? "";
   baseContent = fileContent;
   editor.value = ace.edit("editor", {
     value: fileContent,
     showPrintMargin: false,
-    readOnly: fileStore.req?.type === "textImmutable",
+    readOnly: req.type === "textImmutable",
     theme: getEditorTheme(authStore.user?.aceEditorTheme ?? ""),
-    mode: modelist.getModeForPath(fileStore.req!.name).mode,
+    mode: modelist.getModeForPath(req.name).mode,
     wrap: true,
     enableBasicAutocompletion: true,
     enableLiveAutocompletion: true,
@@ -364,7 +397,10 @@ const save = async (throwError?: boolean) => {
     await api.put(filePath, content);
     baseContent = content;
     undoManager.markClean(revision);
-    if (!keptPending) dropUnsaved(filePath);
+    // Not once unmounted: a forced logout since kept the editor's text,
+    // which may hold what was typed after this save began. (If it is only
+    // what was saved, opening the file again drops it without asking.)
+    if (!keptPending && !unmounted) dropUnsaved(filePath);
     buttons.success(button);
   } catch (e: any) {
     buttons.done(button);

@@ -49,6 +49,7 @@ import { useRoute } from "vue-router";
 import FileListing from "@/views/files/FileListing.vue";
 import { StatusError } from "@/api/utils";
 import { name } from "../utils/constants";
+import { hasText } from "@/utils/fileText";
 
 const Editor = defineAsyncComponent(() => import("@/views/files/Editor.vue"));
 const Preview = defineAsyncComponent(() => import("@/views/files/Preview.vue"));
@@ -74,15 +75,13 @@ const currentView = computed(() => {
   if (fileStore.req.isDir) {
     return FileListing;
   } else if (fileStore.req.extension.toLowerCase() === ".csv") {
-    // CSV files use Preview for table view, unless ?edit=true
-    if (route.query.edit === "true") {
+    // CSV files use Preview for table view, unless ?edit=true (and only
+    // with their text: see hasText)
+    if (route.query.edit === "true" && hasText(fileStore.req)) {
       return Editor;
     }
     return Preview;
-  } else if (
-    fileStore.req.type === "text" ||
-    fileStore.req.type === "textImmutable"
-  ) {
+  } else if (hasText(fileStore.req)) {
     return Editor;
   } else {
     return Preview;
