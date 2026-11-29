@@ -176,6 +176,12 @@ const executeEditorCommand = (name: string) => {
 
 // The file's content as this editor last loaded or saved it.
 let baseContent = "";
+// The latest save still on its way, if any, with the text it carries.
+type Saving = { content: string };
+let saving: Saving | null = null;
+// What the last Discard put back: that save's text (null: baseContent).
+let discarded: Saving | null = null;
+let discards = 0;
 // A kept text of this file not answered yet (the restore question open,
 // or closed with Cancel or Escape): a save of the file keeps it.
 let keptPending = false;
@@ -248,9 +254,13 @@ onBeforeUnmount(() => {
 // Discard in the question on leaving or closing: the edits are dropped
 // before the navigation is on its way, which the router may not take (a
 // newer one replaced it): the editor then shows the file's text, not edits
-// it counts as saved.
+// it counts as saved. While a save is on its way, the file's text is the
+// one that save carries: Discard drops only what is not being saved (never
+// the text from before the save, which a later save would write over it).
 const discard = () => {
-  editor.value?.setValue(baseContent, -1);
+  discards++;
+  discarded = saving;
+  editor.value?.setValue(saving?.content ?? baseContent, -1);
   editor.value?.session.getUndoManager().reset();
 };
 
@@ -430,17 +440,27 @@ const save = async (throwError?: boolean) => {
   const button = "save";
   buttons.loading("save");
 
+  // Saved: this text, not what is typed while the PUT is on its way or
+  // right after it (Ace would add a key typed soon after the last ones to
+  // their undo step): that starts a step of its own, and stays unsaved.
+  const undoManager = editor.value.session.getUndoManager();
+  undoManager.startNewGroup();
+  const revision = undoManager.getRevision();
+  const content = editor.value.getValue();
+  const thisSave: Saving = { content };
+  const discardsBefore = discards;
+  saving = thisSave;
   try {
-    // Saved: this text, not what is typed while the PUT is on its way or
-    // right after it (Ace would add a key typed soon after the last ones to
-    // their undo step): that starts a step of its own, and stays unsaved.
-    const undoManager = editor.value.session.getUndoManager();
-    undoManager.startNewGroup();
-    const revision = undoManager.getRevision();
-    const content = editor.value.getValue();
-    await api.put(filePath, content);
+    try {
+      await api.put(filePath, content);
+    } finally {
+      if (saving === thisSave) saving = null;
+    }
     baseContent = content;
-    undoManager.markClean(revision);
+    // A Discard while the PUT was on its way reset the undo history where
+    // it put back this text (or a later save's): that is the saved state
+    // now, and the revision taken above is no longer in that history.
+    if (discards === discardsBefore) undoManager.markClean(revision);
     // Not once unmounted: a forced logout since kept the editor's text,
     // which may hold what was typed after this save began. (If it is only
     // what was saved, opening the file again drops it without asking.) That
@@ -457,6 +477,9 @@ const save = async (throwError?: boolean) => {
     }
     buttons.success(button);
   } catch (e: any) {
+    // A Discard put back this save's text as the file's, and the file does
+    // not hold it: unsaved (no revision is ever at bookmark -1)
+    if (discarded === thisSave) undoManager.markClean(-1);
     buttons.done(button);
     $showError(e);
     if (throwError) throw e;

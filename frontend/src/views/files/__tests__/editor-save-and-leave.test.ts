@@ -861,6 +861,117 @@ describe("a question asked over another one", { timeout: 60_000 }, () => {
     expect(puts).toEqual([]);
   });
 
+  // The same Discard while a save (Ctrl+S) is on its way: it put back the
+  // text from before that save. The user stays, and once the PUT landed the
+  // editor showed that old text as unsaved, while the file held the saved
+  // one; the next save wrote the old text over it. Discard drops what is
+  // not being saved: the editor shows the text on its way to the file.
+  async function discardWhileSaving(answer = 200) {
+    putStatus = answer;
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("saved text");
+    hold.method = "PUT";
+    hold.path = "/api/resources/a.txt";
+    ctrlS();
+    expect(puts).toEqual([{ url: "/api/resources/a.txt", body: "saved text" }]);
+    void router.push("/files/b.txt");
+    await waitFor(() =>
+      expect(promptNames()).toEqual(["discardEditorChanges"])
+    );
+    void router.push("/files/");
+    await waitFor(() => expect(promptNames().length).toBe(2));
+    button("Cancel").click();
+    await waitFor(() =>
+      expect(promptNames()).toEqual(["discardEditorChanges"])
+    );
+    button("Discard").click();
+    await new Promise((r) => setTimeout(r, 150));
+    return editor;
+  }
+  const shownNow = () => {
+    const shown = ace.edit(editorEl()!);
+    return {
+      shown: shown.getValue(),
+      clean: shown.session.getUndoManager().isClean(),
+    };
+  };
+  const putAnswered = async () => {
+    hold.path = "";
+    hold.release();
+    await waitFor(() =>
+      expect(
+        vi.mocked(buttons.success).mock.calls.length +
+          showError.mock.calls.length
+      ).toBeGreaterThan(0)
+    );
+  };
+
+  it("Discard while a save is on its way: the saved text, and the next save keeps it", async () => {
+    reset();
+    await discardWhileSaving();
+    expect({ route: currentPath(), ...shownNow() }).toEqual({
+      route: "/files/a.txt",
+      shown: "saved text",
+      clean: true,
+    });
+    await putAnswered();
+    expect({
+      ...shownNow(),
+      file: RESOURCES["/api/resources/a.txt"].content,
+    }).toEqual({ shown: "saved text", clean: true, file: "saved text" });
+    vi.mocked(buttons.success).mockClear();
+    ctrlS();
+    await waitFor(() => expect(vi.mocked(buttons.success)).toHaveBeenCalled());
+    expect(puts[1]).toEqual({
+      url: "/api/resources/a.txt",
+      body: "saved text",
+    });
+    expect(RESOURCES["/api/resources/a.txt"].content).toBe("saved text");
+  });
+
+  it("typed after that Discard, before the save lands: unsaved, on top of the saved text", async () => {
+    reset();
+    const editor = await discardWhileSaving();
+    editor.navigateFileEnd();
+    editor.insert(", typed after Discard");
+    await putAnswered();
+    expect(shownNow()).toEqual({
+      shown: "saved text, typed after Discard",
+      clean: false,
+    });
+    vi.mocked(buttons.success).mockClear();
+    ctrlS();
+    await waitFor(() => expect(vi.mocked(buttons.success)).toHaveBeenCalled());
+    expect(puts[1]).toEqual({
+      url: "/api/resources/a.txt",
+      body: "saved text, typed after Discard",
+    });
+  });
+
+  it("that save then fails: the text it carried stays, unsaved", async () => {
+    reset();
+    try {
+      await discardWhileSaving(500);
+      await putAnswered();
+      expect(showError).toHaveBeenCalled();
+      expect({
+        ...shownNow(),
+        file: RESOURCES["/api/resources/a.txt"].content,
+      }).toEqual({
+        shown: "saved text",
+        clean: false,
+        file: "the content of a",
+      });
+      // Close asks
+      escape();
+      expect(promptNames()).toEqual(["discardEditorChanges"]);
+    } finally {
+      putStatus = 200;
+      showError.mockClear();
+    }
+  });
+
   // "Save changes" in the first question, then the second navigation asks
   // while the PUT is on its way. The save closed the question on top (the
   // second one), left the first on screen, its buttons answering nothing,
