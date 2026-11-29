@@ -1,3 +1,112 @@
+## Reverse Proxy With Caddy
+
+File Browser should not be reachable from the internet as it is: it needs a reverse proxy with TLS in front of it. [`compose.caddy.yaml`](../compose.caddy.yaml) adds one to [`compose.yaml`](../compose.yaml): [Caddy](https://caddyserver.com), from a [Docker Hardened Image](https://docs.docker.com/dhi/), configured by [`docker/caddy/Caddyfile`](../docker/caddy/Caddyfile).
+
+```sh
+docker login dhi.io
+docker compose -f compose.yaml -f compose.caddy.yaml up --build -d
+```
+
+With the two files together:
+
+- Caddy answers on ports 80 and 443 of the machine. It gets a certificate for the site, renews it, and redirects HTTP to HTTPS.
+- File Browser is no longer published on port 8000. It is on a Docker network of its own, without a way out, that only Caddy is on with it.
+- Caddy runs like File Browser does: as a regular user, without capabilities, on a read-only root filesystem. It writes to one volume, `filebrowser_caddy_data`, which holds the certificates and their keys.
+- Caddy's administration API is off.
+
+Every `docker compose` command for this installation needs both `-f` options, `logs` and `down` included. To leave them out, put `COMPOSE_FILE=compose.yaml:compose.caddy.yaml` into the `.env` file (on Windows with a semicolon between the two names). Taking back the published port takes Docker Compose 2.18.0 or later, the first version that knows the `!reset` tag.
+
+### What You Have to Provide
+
+For a site on the internet:
+
+- **A name in the DNS** that leads to the machine, such as `files.example.com`. Put it into a `.env` file next to the Compose files: `CADDY_SITE_ADDRESS=files.example.com`.
+- **Ports 80 and 443 of the machine, reachable from the internet.** Caddy gets the certificate from [Let's Encrypt](https://letsencrypt.org), which checks the name by connecting to it on one of these ports.
+
+Nothing else: Caddy creates its account at Let's Encrypt and the certificate at the first start, which takes a few seconds, and `docker compose logs caddy` says what went wrong when it does not. Keep the volume `filebrowser_caddy_data`. Without it Caddy asks for a new certificate at every start, and Let's Encrypt only gives so many for one name in a week.
+
+The settings, all of them optional, in the environment or in the `.env` file:
+
+| Variable | Default | What it is |
+| --- | --- | --- |
+| `CADDY_SITE_ADDRESS` | `localhost` | The name of the site. Several names, separated by a comma and a space, get a certificate each. |
+| `CADDY_HTTP_PORT` | `80` | The port of the machine for HTTP. With an address in front, such as `127.0.0.1:8080`, Caddy is published on that address only. |
+| `CADDY_HTTPS_PORT` | `443` | The same for HTTPS. |
+| `FB_BASE_URL` | empty | The path File Browser is served under: see [Under a Path](#under-a-path). |
+
+`FILEBROWSER_PORT` has no use with `compose.caddy.yaml`. `FILEBROWSER_IMAGE`, `VERSION` and `GIT_SHA` work as without it.
+
+Other ports than 80 and 443 are for trying it out, or for a machine where something else passes these two ports on. Caddy does not know which ports are published: it redirects HTTP to HTTPS on port 443 whatever `CADDY_HTTPS_PORT` says, and Let's Encrypt only connects to ports 80 and 443.
+
+A change to the `.env` file takes `docker compose -f compose.yaml -f compose.caddy.yaml up -d` to apply, and a change to the Caddyfile takes `docker compose -f compose.yaml -f compose.caddy.yaml restart caddy`. Caddy cannot load a new configuration while it runs, because that goes through the administration API. A restart gives the transfers in progress 8 seconds to finish and cuts off the rest.
+
+### On a Local Network or on localhost
+
+Without `CADDY_SITE_ADDRESS` the site is `https://localhost`. Caddy cannot get a public certificate for a name that is not public, so it signs one itself, with a certificate authority that it creates at its first start. It does that for `localhost`, for an IP address, and for names that end in `.localhost`, `.local`, `.internal` or `.home.arpa`:
+
+```sh
+CADDY_SITE_ADDRESS=files.home.arpa
+```
+
+Any other name that the internet does not know, such as `files.lan`, needs the line `tls internal` in the Caddyfile, where a comment shows the place. Without it Caddy asks Let's Encrypt, which cannot reach the name.
+
+The name has to lead to the machine for the devices that use it, through the DNS of the network or their hosts files, and it has to be the name people type: Caddy answers for the names in `CADDY_SITE_ADDRESS` and for no other.
+
+Browsers do not know Caddy's authority and warn about its certificates until they are given the authority's certificate. Copy it out of the container, and import it as a trusted authority on each device that uses the site:
+
+```sh
+docker compose -f compose.yaml -f compose.caddy.yaml cp caddy:/data/caddy/pki/authorities/local/root.crt ~/caddy-root.crt
+```
+
+Whoever has the volume `filebrowser_caddy_data` has the key of that authority, and can sign a certificate for any name that those devices then accept. Removing the volume makes a new authority, whose certificate has to be imported again.
+
+To try it on the machine itself, without taking ports 80 and 443:
+
+```sh
+CADDY_HTTP_PORT=127.0.0.1:8080 CADDY_HTTPS_PORT=127.0.0.1:8443 docker compose -f compose.yaml -f compose.caddy.yaml up --build -d
+docker compose -f compose.yaml -f compose.caddy.yaml cp caddy:/data/caddy/pki/authorities/local/root.crt ~/caddy-root.crt
+curl --cacert ~/caddy-root.crt https://localhost:8443/health
+```
+
+### Under a Path
+
+To serve File Browser as `https://files.example.com/files/` instead of at the root of the site, set the path in the `.env` file, without a slash at the end:
+
+```sh
+FB_BASE_URL=/files
+```
+
+`compose.caddy.yaml` gives it to File Browser, which then makes its links with that path in front, and to Caddy, for its health check. Caddy passes the path on as it is.
+
+File Browser does not refuse a request that comes without the path, and Caddy passes on every request, so the rest of the site shows File Browser as well. To keep it to its path, or to serve something else on the same name next to it, the Caddyfile has to say which requests go where. A comment at its end shows how.
+
+### The Address of the Client
+
+File Browser slows down repeated failed logins by user and by the address of the client. It has no setting for which proxy to trust: when a connection comes from a private address, as Caddy's does, it takes the last entry of the `X-Forwarded-For` header for the address of the client. The address in its log, which the [Fail2ban](#fail2ban) filter below reads, comes from `X-Forwarded-For` and `X-Real-IP`.
+
+The Caddyfile sets both headers to the one address that the connection to Caddy came from. Whatever a client sends in them is dropped, so a client can neither take another address for every guess nor make its attempts count against someone else. And since File Browser is on a network that only Caddy is on, no other container can reach it with headers of its own making.
+
+That address is only as good as what Docker gives to Caddy:
+
+- **Docker Engine on Linux**, set up as usual, passes on the address of the client.
+- **Docker Desktop**, and rootless Docker as it is set up by default, connect to the container themselves, as do other setups in which Docker's own proxy carries the connection. Caddy then sees one address of Docker's for every client, and so does File Browser: a wrong password counts against everyone who logs in as that user, wherever they are. To find out, log in with a wrong password and read the address in `docker compose logs filebrowser`.
+- **With another proxy or a CDN in front of Caddy**, Caddy sees that proxy's address. Name its addresses as `trusted_proxies` in the Caddyfile, with `trusted_proxies_strict`, where a comment shows the two lines. Caddy then takes the client's address from what that proxy says, and passes it on.
+- **The machine that runs Docker** may still be able to connect to the container of File Browser directly, at its address on the Docker network, past Caddy: on Linux that depends on the version of Docker. Whoever can, which is at most the people with an account on that machine, can send any header that way.
+
+### What It Does Not Do
+
+- **No authentication of its own.** The [README](../README.md#security) asks for a proxy that terminates TLS and authenticates. This one does the first. Everyone who reaches the site reaches File Browser's login page.
+- **Not for the [proxy header](authentication.md#proxy-header) login as it is.** With that method File Browser takes the name of the user from a header, and this Caddyfile passes on every header that a client sends. Use it only with a Caddyfile that authenticates the user and sets that header itself.
+- **No way out for File Browser.** On its network it reaches Caddy and nothing else, which is all it needs, with one exception: the [reCAPTCHA](authentication.md#json-auth-default) check of the login asks Google's service, and fails. For that, File Browser needs the `default` network as well, in a Compose file of your own.
+- **With [`compose.redis.yaml`](../compose.redis.yaml) as well**, File Browser is on three networks: Caddy's, Redis's and `default`, which that file names and which has a way out. It is still not published.
+- **No HTTP/3.** It needs UDP port 443 published too, and Caddy would tell browsers to come back for it on port 443 whatever port is published. The Caddyfile says where it is turned off.
+- **No access log.** Caddy logs its start, its certificates and its errors. Its access log (`log` in the Caddyfile) would write down the `X-Auth` header of every request, which is the session of the user, and the addresses of share links, which can carry a token. Leave those out of it if you turn it on.
+- **No health check for the Caddy container.** The image has no shell and no program that could ask Caddy how it is, so Docker shows it as running, never as healthy. Caddy asks File Browser for `/health` every 5 seconds, and answers `502` or `503` itself while File Browser is down.
+- **Browsers remember HTTPS for a year.** For every name but `localhost`, Caddy sends the `Strict-Transport-Security` header, and a browser that has seen it does not use plain HTTP for that name until a year has passed.
+- **The image is not pinned to a version.** `dhi.io/caddy:2` is the latest Caddy 2, like the tags that the Dockerfile builds on. `docker compose -f compose.yaml -f compose.caddy.yaml pull caddy` gets the current one.
+
+What the Caddyfile leaves alone on purpose: there is no limit on the size of a request and none on the time an upload or a download takes, so large and resumable uploads work as without it, and the headers that File Browser sends about frames, referrers and content security pass unchanged. Pages and the answers of the API are compressed, downloads are not, and they keep their length and can be continued after a break.
+
 ## Self-Registration (Signup)
 
 File Browser allows you to enable user self-registration (signup). This can be enabled via **Settings → Global Settings**, or with `filebrowser config set --signup`. Self-registered users inherit the configured **user defaults**, including the scope.
