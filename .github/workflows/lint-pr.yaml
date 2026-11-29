@@ -18,6 +18,13 @@ concurrency:
 
 # This workflow is the one on the default branch, whatever the pull request holds, and it reads
 # the title of the pull request and nothing else: it checks out no code and runs none of it.
+#
+# GitHub starts a pull_request_target workflow without asking a maintainer for approval, also for
+# a pull request from a fork: the repository's setting that outside contributors need approval,
+# which keeps their pull requests out of ci.yaml, does not apply here. The condition of the job
+# below, in the copy of this file on the default branch, is the only gate. Do not loosen it, and
+# add no checkout of the pull request's code: either would put pull requests from forks on the
+# runner, with a token that may write to pull requests.
 jobs:
   main:
     name: Validate Title
