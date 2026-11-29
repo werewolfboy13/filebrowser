@@ -305,3 +305,42 @@ func TestHealthConnectsOnlyToTheLoopbackAddressesOfLocalhost(t *testing.T) {
 		})
 	}
 }
+
+// A server on [::] listens for both IP versions, and localhost has an address
+// of each. The check must make one connection all the same, and not one to
+// each address: a server with TLS logs a connection that is closed unused as
+// an error, and that for every check, every few seconds.
+func TestHealthOfAServerOnBothIPVersionsConnectsOnce(t *testing.T) {
+	// Not the machine's own configuration.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(envConfig, "")
+	t.Setenv(envHealthFile, "")
+
+	for name, withTLS := range map[string]bool{"http": false, "https": true} {
+		t.Run(name, func(t *testing.T) {
+			// As the server opens it for --address [::].
+			listener, err := net.Listen("tcp", "[::]:0")
+			if err != nil {
+				t.Skipf("no listener for both IP versions here: %v", err)
+			}
+			conns := serveHealthCounted(t, listener, "/files/health", withTLS)
+
+			args := []string{"--address", "[::]", "--port", conns.port, "--baseURL", "/files"}
+			if withTLS {
+				// The check only looks at whether the two are set.
+				args = append(args, "--cert", "cert.pem", "--key", "key.pem")
+			}
+
+			const checks = 10
+			for i := range checks {
+				if err := runHealthTestCmd(args...); err != nil {
+					t.Fatalf("check %d: unexpected error: %v", i+1, err)
+				}
+			}
+
+			if made := conns.soFar(t); len(made) != checks {
+				t.Errorf("%d checks made %d connections, want one each: %q", checks, len(made), made)
+			}
+		})
+	}
+}
