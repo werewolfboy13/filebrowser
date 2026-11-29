@@ -784,6 +784,69 @@ describe("leaving the files with unsaved text", { timeout: 60_000 }, () => {
   });
 });
 
+// A second navigation while the question of a first one is open (Back
+// again, or a key press reaching the sidebar behind the dialog): the router
+// drops the first navigation, and the second asks a question of its own,
+// on top of the first.
+describe("a question asked over another one", { timeout: 60_000 }, () => {
+  afterEach(async () => {
+    hold.path = "";
+    hold.method = "GET";
+    hold.release();
+    wrapper?.unmount();
+    wrapper = null;
+    sessionStorage.clear();
+    vi.mocked(buttons.success).mockClear();
+    useLayoutStore().prompts.splice(0);
+    await router.push("/login");
+  });
+
+  async function twoQuestions() {
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    void router.push("/files/b.txt");
+    await waitFor(() =>
+      expect(promptNames()).toEqual(["discardEditorChanges"])
+    );
+    void router.push("/files/");
+    await waitFor(() =>
+      expect(promptNames()).toEqual([
+        "discardEditorChanges",
+        "discardEditorChanges",
+      ])
+    );
+  }
+
+  // Cancel the second question, then Discard in the first, whose navigation
+  // the router no longer takes: the user stays. The edits were counted as
+  // saved while still on screen: Close or a link then dropped them without
+  // asking, and Undo could not bring back the file's text.
+  it("Discard in the first discards: the file's text on screen, nothing unsaved", async () => {
+    reset();
+    await twoQuestions();
+    button("Cancel").click();
+    await waitFor(() =>
+      expect(promptNames()).toEqual(["discardEditorChanges"])
+    );
+    button("Discard").click();
+    await new Promise((r) => setTimeout(r, 150));
+    const shown = ace.edit(editorEl()!);
+    expect({
+      route: currentPath(),
+      prompts: promptNames(),
+      shown: shown.getValue(),
+      clean: shown.session.getUndoManager().isClean(),
+    }).toEqual({
+      route: "/files/a.txt",
+      prompts: [],
+      shown: "the content of a",
+      clean: true,
+    });
+    expect(puts).toEqual([]);
+  });
+});
+
 // The session ends (another request refused, or the inactivity logout)
 // while a PUT sent before is on its way, and the PUT then succeeds. The
 // logout kept the editor's text, including what was typed after Save; the

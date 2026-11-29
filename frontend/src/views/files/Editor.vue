@@ -240,6 +240,15 @@ onBeforeUnmount(() => {
   editor.value?.destroy();
 });
 
+// Discard in the question on leaving or closing: the edits are dropped
+// before the navigation is on its way, which the router may not take (a
+// newer one replaced it): the editor then shows the file's text, not edits
+// it counts as saved.
+const discard = () => {
+  editor.value?.setValue(baseContent, -1);
+  editor.value?.session.getUndoManager().reset();
+};
+
 // Leaving this file with unsaved changes (Back, Forward, a link): ask.
 const askBeforeLeaving = (next: NavigationGuardNext) => {
   if (isClean()) {
@@ -254,9 +263,10 @@ const askBeforeLeaving = (next: NavigationGuardNext) => {
     // files may not close it)
     confirm: (event: Event) => {
       event.preventDefault();
-      // discarded, as Close's Discard does: if the router sends this
-      // navigation on elsewhere (to /403, say), it does not ask again
-      editor.value?.session.getUndoManager().reset();
+      // if the router sends this navigation on elsewhere (to /403, say), it
+      // does not ask again; if it no longer takes it (another one since),
+      // the user stays, with the file's text
+      discard();
       layoutStore.closeHovers();
       next();
     },
@@ -436,7 +446,7 @@ const close = () => {
       prompt: "discardEditorChanges",
       confirm: (event: Event) => {
         event.preventDefault();
-        editor.value?.session.getUndoManager().reset();
+        discard();
         finishClose();
       },
       saveAction: async () => {
