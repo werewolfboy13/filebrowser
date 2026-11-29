@@ -130,7 +130,18 @@ File Browser allows you to enable user self-registration (signup). This can be e
 
 ## Fail2ban
 
-File Browser does not natively support protection against brute force attacks. Therefore, we suggest using something like [fail2ban](https://github.com/fail2ban/fail2ban), which takes care of that by tracking the logs of your File Browser instance. For more information on how fail2ban works, please refer to their [wiki](https://github.com/fail2ban/fail2ban/wiki).
+File Browser slows down the guessing of passwords itself. The first five wrong passwords for a user name from one client address are answered at once. From the fifth on, each wrong one makes that user name wait before its next attempt from that address: 1 second, then twice as long each time, up to 5 minutes. A login that comes during the wait is refused with `429`, whatever its password. A successful login clears the count, and so do 30 minutes without a wrong password. No more than 4 logins from one address are checked at a time. The password of a share is guarded the same way, by share and address. The counts are kept in memory, so a restart of the server clears them, and logins by [proxy header](authentication.md#proxy-header) are not counted, as File Browser checks no password for them.
+
+All of this goes by the address that File Browser has for the client, which behind a proxy is only right when the proxy is set up for it: see [The Address of the Client](#the-address-of-the-client).
+
+What File Browser does not do is ban an address. [fail2ban](https://github.com/fail2ban/fail2ban) can add that, by reading the log of File Browser and banning the addresses that fail too often. For more information on how fail2ban works, please refer to their [wiki](https://github.com/fail2ban/fail2ban/wiki).
+
+The example below has not been run with fail2ban for this version, and not with the Docker setup of this page. What is known about it:
+
+- File Browser logs a failed login as `2026/11/29 21:51:06 /api/login: 403 203.0.113.5 <nil>`, which the filter looks for. A login that is refused during a wait is logged with `429`, and the filter does not count it.
+- The address in that line is the one File Browser has for the client. Where every client arrives as one address, as with Docker Desktop, banning it bans everyone.
+- In a container, File Browser writes its log to the output of the container, and Docker keeps that in a format of its own. `logpath` needs a file with the lines as `docker compose logs --no-log-prefix filebrowser` prints them.
+- With its iptables actions, fail2ban puts the bans into the `INPUT` chain of the firewall unless the jail names another `chain`. Docker's documentation says that packets for a published port of a container [are diverted before they reach that chain](https://docs.docker.com/engine/network/packet-filtering-firewalls/), and it [names the `DOCKER-USER` chain](https://docs.docker.com/engine/network/firewall-iptables/) for rules about them. The jail below has not been tried with it.
 
 ### Filter Configuration
 
@@ -141,8 +152,8 @@ An example filter configuration targeted at matching File Browser's logs.
 before = common.conf
 
 [Definition]
-datepattern = `^%%Y\/%%m\/%%d %%H:%%M:%%S`
-failregex   = `\/api\/login: 403 <HOST> *`
+datepattern = ^%%Y\/%%m\/%%d %%H:%%M:%%S
+failregex   = \/api\/login: 403 <HOST> *
 ```
 
 ### Jail Configuration
