@@ -9,8 +9,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -206,6 +208,9 @@ func healthTargetFor(listen listenSettings) healthTarget {
 		// stands for both, and Go's dialer goes on to the next address of a
 		// name when one fails, or after a moment when one does not answer.
 		// ::1 alone reported that server as unhealthy.
+		//
+		// Only the loopback addresses of the name are connected to: see
+		// onlyLoopback.
 		host = "localhost"
 	case "0.0.0.0":
 		host = "127.0.0.1"
@@ -219,6 +224,49 @@ func healthTargetFor(listen listenSettings) healthTarget {
 // address that never answers, which no machine they run on is sure to have.
 var dialHealthAddress = func(ctx context.Context, network, address string) (net.Conn, error) {
 	return (&net.Dialer{}).DialContext(ctx, network, address)
+}
+
+// errNotLoopback is the error of a check that would have left this machine
+// by way of localhost.
+var errNotLoopback = errors.New("not a loopback address")
+
+// localhostControl is asked about each address of localhost before the check
+// connects to it (see checkHealth). It is a variable so that the tests can
+// have localhost stand for another machine, which takes the hosts file or
+// the name servers of the machine they run on otherwise.
+var localhostControl = onlyLoopback
+
+// onlyLoopback refuses a connection to an address that is not a loopback
+// address. It is the Dialer.ControlContext of the check of a server at
+// localhost, which is called with each address of the name, before the
+// connection to it is begun.
+//
+// Go looks localhost up like any other name: in the hosts file, and when
+// that has no line for it, in DNS, with the search domains of the machine
+// first. Either can name another machine, and the check is of the server on
+// this one. So an answer from anywhere else says nothing about that server,
+// and the request does not go there.
+func onlyLoopback(_ context.Context, _, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("localhost stands for %s here, which is %w", host, errNotLoopback)
+	}
+
+	return nil
+}
+
+// isLocalhostURL reports whether the host of rawURL is the name localhost.
+func isLocalhostURL(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+
+	// With a dot at its end it is the same name.
+	return strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), "localhost")
 }
 
 // dialFirst connects to all of addresses at once, and returns the first
@@ -325,6 +373,15 @@ func checkHealth(ctx context.Context, target healthTarget, timeout time.Duration
 			}
 			return dialFirst(ctx, dial, network, addresses)
 		}
+	case isLocalhostURL(target.url):
+		// The check is of the server on this machine, and localhost was not
+		// looked up to see that its addresses are this machine's, as a
+		// recorded name was. So each of them is vetted when it is connected
+		// to. Still with Go's own dialer, and not dialFirst: it tries the
+		// addresses of the name in turn, the other IP version when the first
+		// fails or after 300 ms without an answer, so a server that listens
+		// on both gets one connection per check.
+		transport.DialContext = (&net.Dialer{ControlContext: localhostControl}).DialContext
 	}
 
 	client := &http.Client{
