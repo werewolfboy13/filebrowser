@@ -307,10 +307,14 @@ jobs:
           # characters and no plus sign, so build metadata, as in v3.0.0+build, is not taken.
           # A part of a prerelease's name that is all digits is a number as well, without a
           # leading zero: GoReleaser refuses v3.0.0-rc.01, and it runs after the image is pushed.
+          # The first number is 3 or more. The versions before v3 are the original project's:
+          # a tag such as v2.63.24 or v1.0.0 is not a release of this fork, and would move
+          # `latest` back to it. The release tasks of Taskfile.yml hold to the same rule.
+          major='([3-9]|[1-9][0-9]+)'
           number='(0|[1-9][0-9]*)'
           word="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v$number\.$number\.$number(-$word(\.$word)*)?$ ]] || [ "${#GITHUB_REF_NAME}" -gt 128 ]; then
-            echo "::error::The tag has to be a version, such as v3.0.0, or v3.0.0-rc.1 for a prerelease: v, three numbers without leading zeros, and for a prerelease a hyphen and its name, in which a number has no leading zero either. It becomes the tag of the image."
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v$major\.$number\.$number(-$word(\.$word)*)?$ ]] || [ "${#GITHUB_REF_NAME}" -gt 128 ]; then
+            echo "::error::The tag has to be a version of this fork, v3 or later, such as v3.0.0, or v3.0.0-rc.1 for a prerelease: v, three numbers without leading zeros, the first of them 3 or more, and for a prerelease a hyphen and its name, in which a number has no leading zero either. It becomes the tag of the image."
             exit 1
           fi
 
