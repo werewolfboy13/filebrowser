@@ -12,6 +12,7 @@ import {
   dropUnsavedOfOthers,
   keepUnsaved,
   MAX_KEPT_LENGTH,
+  rebaseUnsaved,
   setUnsavedSource,
   unsavedFor,
 } from "@/utils/unsavedEdit";
@@ -134,5 +135,25 @@ describe("kept unsaved text", () => {
     forcedLogout(alice, "/files/b.md", "b");
     expect(text(alice, "/files/a.md")).toBe("old shape");
     expect(text(alice, "/files/b.md")).toBe("b");
+  });
+
+  // A save the editor sent before the logout went through after it.
+  it("a save answered after the logout rebases the text that logout kept, and no other", () => {
+    forcedLogout(alice, "/files/a.md", "saved, then typed");
+    forcedLogout(alice, "/files/b.md", "b");
+    const handed = { content: "saved, then typed", base: "0:811c9dc5" };
+    rebaseUnsaved("/files/a.md", handed, "5:saved");
+    expect(unsavedFor(alice, "/files/a.md")).toEqual({
+      content: "saved, then typed",
+      base: "5:saved",
+    });
+    expect(unsavedFor(alice, "/files/b.md")?.base).toBe("0:811c9dc5");
+    // another text kept for that file since: left as it is
+    forcedLogout(alice, "/files/a.md", "a newer text");
+    rebaseUnsaved("/files/a.md", handed, "6:saved2");
+    expect(unsavedFor(alice, "/files/a.md")).toEqual({
+      content: "a newer text",
+      base: "0:811c9dc5",
+    });
   });
 });

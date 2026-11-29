@@ -1017,7 +1017,85 @@ describe(
         expect(vi.mocked(buttons.success)).toHaveBeenCalled()
       );
       expect(RESOURCES["/api/resources/a.txt"].content).toBe("saved text");
-      expect(kept()).toEqual([typed]);
+      // kept, and now written over what the file holds: the saved text
+      expect(kept()).toEqual([{ ...typed, base: fingerprint("saved text") }]);
+    });
+
+    // Logged in again and led back to the file: the restore question said
+    // the file had changed since the logout (someone saved it, or another
+    // file is now at this path), and moved its focus to Cancel. The only
+    // change was the user's own save.
+    it("the restore question then does not say that someone changed the file", async () => {
+      reset();
+      await open("/files/a.txt");
+      const editor = await shownEditor("the content of a");
+      editor.setValue("saved text");
+      hold.method = "PUT";
+      hold.path = "/api/resources/a.txt";
+      ctrlS();
+      editor.navigateFileEnd();
+      editor.insert(", typed meanwhile");
+      logout(undefined, useAuthStore().jwt);
+      await waitFor(() =>
+        expect(router.currentRoute.value.path).toBe("/login")
+      );
+      hold.path = "";
+      hold.release();
+      await waitFor(() =>
+        expect(vi.mocked(buttons.success)).toHaveBeenCalled()
+      );
+      // the same user logs in again on this tab, and is led back to the file
+      parseToken(token);
+      await router.push("/files/a.txt");
+      await shownEditor("saved text");
+      await waitFor(() =>
+        expect(promptNames()).toEqual(["restoreEditorChanges"])
+      );
+      expect(useLayoutStore().prompts[0].props).toEqual({ changed: false });
+    });
+
+    // A text kept by an earlier logout, its restore question closed without
+    // an answer (kept for later), then a save that is answered once the user has left
+    // the file: that text was written over the file as it was, not over what
+    // this save stored, and the question must still say the file changed.
+    it("a text kept before, still unanswered, keeps what it was written over", async () => {
+      reset();
+      const older = {
+        path: "/files/a.txt",
+        content: "the content of a, edited before",
+        base: fingerprint("the content of a"),
+      };
+      sessionStorage.setItem(
+        "editor-unsaved",
+        JSON.stringify({ user: 1, username: "alice", edits: [older] })
+      );
+      await open("/files/a.txt");
+      const editor = await shownEditor("the content of a");
+      await waitFor(() =>
+        expect(promptNames()).toEqual(["restoreEditorChanges"])
+      );
+      // closed without an answer (as Escape or a click outside does)
+      useLayoutStore().closeHovers();
+      editor.setValue("saved text");
+      hold.method = "PUT";
+      hold.path = "/api/resources/a.txt";
+      ctrlS();
+      // the user leaves the file while the PUT is on its way (still unsaved
+      // until it is answered: asked, Discard)
+      void router.push("/settings");
+      await waitFor(() =>
+        expect(promptNames()).toEqual(["discardEditorChanges"])
+      );
+      await waitFor(() => expect(button("Discard")).toBeDefined());
+      button("Discard").click();
+      await waitFor(() => expect(currentPath()).toBe("/settings"));
+      hold.path = "";
+      hold.release();
+      await waitFor(() =>
+        expect(vi.mocked(buttons.success)).toHaveBeenCalled()
+      );
+      expect(RESOURCES["/api/resources/a.txt"].content).toBe("saved text");
+      expect(kept()).toEqual([older]);
     });
   }
 );

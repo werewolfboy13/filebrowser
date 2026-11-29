@@ -111,6 +111,7 @@ import {
   clearUnsavedSource,
   dropUnsaved,
   fingerprint,
+  rebaseUnsaved,
   setUnsavedSource,
   unsavedFor,
 } from "@/utils/unsavedEdit";
@@ -185,15 +186,19 @@ let unmounted = false;
 const isClean = () =>
   editor.value === null || editor.value.session.getUndoManager().isClean();
 
-// What a forced logout keeps of this editor (see utils/unsavedEdit).
-const unsavedSource = () =>
-  editor.value && !editor.value.session.getUndoManager().isClean()
-    ? {
-        path: filePath,
-        content: editor.value.getValue(),
-        base: fingerprint(baseContent),
-      }
-    : null;
+// What a forced logout keeps of this editor (see utils/unsavedEdit), and
+// what it took last: a save on its way then may still go through.
+let handedOver: { content: string; base: string } | null = null;
+const unsavedSource = () => {
+  if (!editor.value || editor.value.session.getUndoManager().isClean()) {
+    return null;
+  }
+  handedOver = {
+    content: editor.value.getValue(),
+    base: fingerprint(baseContent),
+  };
+  return { path: filePath, ...handedOver };
+};
 
 onMounted(() => {
   window.addEventListener("keydown", keyEvent);
@@ -430,8 +435,18 @@ const save = async (throwError?: boolean) => {
     undoManager.markClean(revision);
     // Not once unmounted: a forced logout since kept the editor's text,
     // which may hold what was typed after this save began. (If it is only
-    // what was saved, opening the file again drops it without asking.)
-    if (!keptPending && !unmounted) dropUnsaved(filePath);
+    // what was saved, opening the file again drops it without asking.) That
+    // text was written over what this save stored: the question on opening
+    // the file again must not say someone else changed it.
+    if (unmounted) {
+      if (handedOver !== null) {
+        const base = fingerprint(content);
+        rebaseUnsaved(filePath, handedOver, base);
+        handedOver = { ...handedOver, base };
+      }
+    } else if (!keptPending) {
+      dropUnsaved(filePath);
+    }
     buttons.success(button);
   } catch (e: any) {
     buttons.done(button);
