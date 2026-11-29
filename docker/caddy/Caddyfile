@@ -2,13 +2,54 @@
 # 80 and 443, gets the certificate of the site and renews it, and passes the requests on to File
 # Browser. docs/deployment.md describes the setup and what it does not do.
 #
-# The two variables are set by compose.caddy.yaml, from the environment or the .env file:
-# CADDY_SITE_ADDRESS, the name of the site, and FB_BASE_URL, the path File Browser is served under.
+# CADDY_SITE_ADDRESS, the name of the site, is set by compose.caddy.yaml, from the environment or
+# the .env file.
 {
 	# No administration API. Nothing changes this configuration while Caddy runs, so a change to
 	# this file takes a restart of the container, and Caddy keeps no copy of the configuration.
 	admin off
 	persist_config off
+
+	# What goes into Caddy's log. There is no access log, but an entry about a request that
+	# went wrong carries that request: Caddy writes one for a 502 or 503 while File Browser is
+	# down, and one for a transfer that the client broke off. A request to File Browser holds
+	# secrets. The X-Auth header is the session of the user, X-Share-Password is the password
+	# of a share, and Referer is the address of the page. The address of a share is all it
+	# takes to open it (/share/<hash>, /api/public/dl/<hash>), and it has a token in its query
+	# string when the share has a password. So, in every entry of every logger, this filter
+	#
+	# - leaves out the headers, all of them, of the request and of the answer;
+	# - cuts an address off after the first "share" or "public" in it, in capitals or not,
+	#   and at its question mark, so no query string is logged.
+	#
+	# Every address that File Browser takes for a share has one of the two words in its path,
+	# in front of the hash. The pattern looks for the words alone, without the slashes, so that
+	# /api//public/dl/<hash> and /api/public%2Fdl/<hash> are cut off as well, and it cuts at a
+	# letter that is written as a percent sign and its code (%73hare), which no browser does
+	# and which would hide the word. It has nothing in front of the group on purpose: it
+	# matches at the first of these in the address, so the path of a share that has another
+	# /share/ further on is cut off at the first one, with the hash.
+	#
+	# What is left of a request is its method, its host, its path up to there, the address of
+	# the client and the status. The path of a file or a folder that has one of the two words
+	# in its name is cut off there too.
+	#
+	# The lines for `headers` and the second `uri` are for entries that the `debug` option
+	# adds. An access log that is turned on with the one word `log` in the site block goes
+	# through this filter as well. A `log` with a block of its own, whatever is in it, does
+	# not, and takes the error entries with it: it needs these `format` lines in its block.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>uri regexp "(?i)(share|public|%[46][1-9a-f]|%[57][0-9a]|[?]).*$" "${1}[REDACTED]"
+				resp_headers delete
+				headers delete
+				uri regexp "(?i)(share|public|%[46][1-9a-f]|%[57][0-9a]|[?]).*$" "${1}[REDACTED]"
+			}
+		}
+	}
 
 	# For a name that is not public, such as localhost, Caddy signs the certificate with an
 	# authority of its own. In a container there is no trust store to install that authority's
@@ -79,8 +120,12 @@
 		header_up X-Real-IP {client_ip}
 
 		# Caddy asks File Browser how it is. Once File Browser has not answered twice in a
-		# row, or not with 200, Caddy answers 503 itself until it does again.
-		health_uri {$FB_BASE_URL}/health
+		# row, or not with 200, Caddy answers 503 itself until it does again. File Browser
+		# answers /health whatever path it is served under (FB_BASE_URL), so that path is not
+		# part of the address. The one exception is a path that /health itself begins with,
+		# such as /health or /he: File Browser then redirects to its page, which Caddy follows.
+		health_uri /health
+		health_follow_redirects
 		health_interval 5s
 		health_timeout 3s
 		health_fails 2
@@ -101,14 +146,15 @@
 	}
 }
 
-# Under a path: set FB_BASE_URL=/files in the .env file, without a slash at the end. File Browser
-# then makes its links with /files in front, and the health check above follows. The site block
-# above works as it is. File Browser does not refuse a request that comes without the path, so
-# the rest of the site shows File Browser too.
+# Under a path: set FB_BASE_URL=/files in the .env file. File Browser then makes its links with
+# /files in front. The site block above works as it is, as nothing in it names the path. File
+# Browser does not refuse a request that comes without the path, so the rest of the site shows
+# File Browser too.
 #
 # To keep File Browser to its path, or to serve something else on the same name, put the
 # reverse_proxy block above into a handle block for that path, and give the rest another one.
-# It is handle and not handle_path: File Browser takes the path off itself.
+# It is handle and not handle_path: File Browser takes the path off itself. What is served on the
+# same name can read File Browser's session in the browser, so it has to be something you trust.
 #
 #	@filebrowser path /files /files/*
 #	handle @filebrowser {
