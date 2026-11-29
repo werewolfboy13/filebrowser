@@ -250,6 +250,9 @@ const discard = () => {
 };
 
 // Leaving this file with unsaved changes (Back, Forward, a link): ask.
+// Every navigation that reaches this editor's guards counts here: the
+// router takes one at a time, and a newer one drops the one before it.
+let navigations = 0;
 const askBeforeLeaving = (next: NavigationGuardNext) => {
   if (isClean()) {
     next();
@@ -257,42 +260,53 @@ const askBeforeLeaving = (next: NavigationGuardNext) => {
     return;
   }
 
-  layoutStore.showHover({
+  const navigation = navigations;
+  // the navigation that asked is still the router's (not dropped for a
+  // newer one, nor gone with the editor after a logout): next(false) to a
+  // dropped one would abort it, and the router would then step the history
+  // of a dropped Back forward again
+  const stillAsking = () => !unmounted && navigation === navigations;
+  // This question only, closed here (a page outside the files may not close
+  // it), not whichever is on top: another may have been asked since.
+  const id = layoutStore.showHover({
     prompt: "discardEditorChanges",
-    // closed here, not left to the page that comes next (one outside the
-    // files may not close it)
     confirm: (event: Event) => {
       event.preventDefault();
       // if the router sends this navigation on elsewhere (to /403, say), it
       // does not ask again; if it no longer takes it (another one since),
       // the user stays, with the file's text
       discard();
-      layoutStore.closeHovers();
-      next();
+      layoutStore.closeHover(id);
+      if (stillAsking()) next();
     },
     saveAction: async () => {
+      let saved = true;
       try {
         await save(true);
       } catch {
         // not saved (the error is shown): stay, with the edits
-        layoutStore.closeHovers();
-        next(false);
-        return;
+        saved = false;
       }
-      layoutStore.closeHovers();
-      next();
+      layoutStore.closeHover(id);
+      if (!stillAsking()) return;
+      if (saved) next();
+      else next(false);
     },
   });
 };
 
 // To another file or folder.
-onBeforeRouteUpdate((to, from, next) => askBeforeLeaving(next));
+onBeforeRouteUpdate((to, from, next) => {
+  navigations++;
+  askBeforeLeaving(next);
+});
 // Out of the files altogether (a jump in the history to the settings, say),
 // but never in the way of a logout: the session is over (a forced logout has
 // kept the text already, see utils/unsavedEdit, and a deliberate one drops
 // it). Nor of the login page: the router sends a logged-in user on from
 // there to /files/, and the question above asks then, once.
 onBeforeRouteLeave((to, from, next) => {
+  navigations++;
   if (!authStore.isLoggedIn || to.name === "Login") {
     next();
     return;

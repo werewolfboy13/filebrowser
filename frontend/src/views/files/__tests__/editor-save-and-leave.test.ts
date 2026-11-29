@@ -845,6 +845,128 @@ describe("a question asked over another one", { timeout: 60_000 }, () => {
     });
     expect(puts).toEqual([]);
   });
+
+  // "Save changes" in the first question, then the second navigation asks
+  // while the PUT is on its way. The save closed the question on top (the
+  // second one), left the first on screen, its buttons answering nothing,
+  // and the second navigation waiting on a question nobody could see.
+  it("'Save changes' closes its own question, and the newer one still answers its navigation", async () => {
+    reset();
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    void router.push("/files/b.txt");
+    await waitFor(() =>
+      expect(promptNames()).toEqual(["discardEditorChanges"])
+    );
+    const first = useLayoutStore().prompts[0].id;
+    hold.method = "PUT";
+    hold.path = "/api/resources/a.txt";
+    await saveChanges();
+    await waitFor(() => expect(puts.length).toBe(1));
+    void router.push("/files/");
+    await waitFor(() => expect(promptNames().length).toBe(2));
+    const second = useLayoutStore().prompts[1].id;
+    hold.path = "";
+    hold.release();
+    await waitFor(() => expect(vi.mocked(buttons.success)).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 150));
+    expect({
+      route: currentPath(),
+      prompts: useLayoutStore().prompts.map((p) =>
+        p.id === first ? "first" : p.id === second ? "second" : p.prompt
+      ),
+    }).toEqual({ route: "/files/a.txt", prompts: ["second"] });
+    // the second question answers its navigation
+    button("Discard").click();
+    await waitFor(() => expect(currentPath()).toBe("/files/"));
+    expect(promptNames()).toEqual([]);
+  });
+
+  // The same with a save that fails, the first navigation a Back. Saying
+  // "stay" (next(false)) to a navigation the router has dropped aborts it,
+  // and the router then steps the history forward again for a Back: the
+  // address bar no longer matches the page.
+  it("a failed 'Save changes' does not answer a Back the router has dropped", async () => {
+    reset();
+    putStatus = 500;
+    await open("/files/");
+    await router.push("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    // (Back itself is a go(-1))
+    void router.back();
+    await waitFor(() =>
+      expect(promptNames()).toEqual(["discardEditorChanges"])
+    );
+    const go = vi.spyOn(router.options.history, "go");
+    try {
+      hold.method = "PUT";
+      hold.path = "/api/resources/a.txt";
+      await saveChanges();
+      await waitFor(() => expect(puts.length).toBe(1));
+      void router.push("/files/b.txt");
+      await waitFor(() => expect(promptNames().length).toBe(2));
+      const second = useLayoutStore().prompts[1].id;
+      hold.path = "";
+      hold.release();
+      await waitFor(() => expect(showError).toHaveBeenCalled());
+      await new Promise((r) => setTimeout(r, 150));
+      expect({
+        route: currentPath(),
+        prompts: useLayoutStore().prompts.map((p) =>
+          p.id === second ? "second" : p.prompt
+        ),
+        go: go.mock.calls,
+      }).toEqual({ route: "/files/a.txt", prompts: ["second"], go: [] });
+    } finally {
+      go.mockRestore();
+      putStatus = 200;
+      showError.mockClear();
+    }
+  });
+
+  // A forced logout while "Save changes" is on its way (here: the PUT
+  // itself refused with 401): the logout's navigation replaced the Back
+  // that asked, and the save does not answer that Back either.
+  it("a 'Save changes' refused with 401 does not answer the Back that asked", async () => {
+    reset();
+    putStatus = 401;
+    await open("/settings");
+    await router.push("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    // (Back itself is a go(-1))
+    void router.back();
+    await waitFor(() =>
+      expect(promptNames()).toEqual(["discardEditorChanges"])
+    );
+    const go = vi.spyOn(router.options.history, "go");
+    try {
+      await saveChanges();
+      await waitFor(() =>
+        expect(router.currentRoute.value.path).toBe("/login")
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      expect({
+        route: router.currentRoute.value.path,
+        prompts: promptNames(),
+        kept: kept()?.map((e: any) => e.content),
+        location: router.options.history.location,
+        go: go.mock.calls,
+      }).toEqual({
+        route: "/login",
+        prompts: [],
+        kept: ["precious edits of a"],
+        location: router.currentRoute.value.fullPath,
+        go: [],
+      });
+    } finally {
+      go.mockRestore();
+      putStatus = 200;
+      showError.mockClear();
+    }
+  });
 });
 
 // The session ends (another request refused, or the inactivity logout)

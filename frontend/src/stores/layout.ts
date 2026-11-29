@@ -38,10 +38,12 @@ export const useLayoutStore = defineStore("layout", {
         prompt.close = closeFunction;
       }
     },
-    showHover(value: PopupProps | string) {
+    // returns the prompt's id (see closeHover)
+    showHover(value: PopupProps | string): number {
+      const id = ++nextPromptId;
       if (typeof value !== "object") {
         this.prompts.push({
-          id: ++nextPromptId,
+          id,
           prompt: value,
           confirm: null,
           action: undefined,
@@ -49,11 +51,11 @@ export const useLayoutStore = defineStore("layout", {
           props: null,
           close: null,
         });
-        return;
+        return id;
       }
 
       this.prompts.push({
-        id: ++nextPromptId,
+        id,
         prompt: value.prompt,
         confirm: value?.confirm,
         action: value?.action,
@@ -61,6 +63,7 @@ export const useLayoutStore = defineStore("layout", {
         props: value?.props,
         close: value?.close,
       });
+      return id;
     },
     showError() {
       this.prompts.push({
@@ -84,6 +87,12 @@ export const useLayoutStore = defineStore("layout", {
     },
     closeHovers() {
       this.prompts.pop()?.close?.();
+    },
+    // That prompt only, wherever it is on the stack (another one may have
+    // been shown on top of it since); nothing if it is closed already.
+    closeHover(id: number) {
+      const i = this.prompts.findIndex((prompt) => prompt.id === id);
+      if (i !== -1) this.prompts.splice(i, 1)[0].close?.();
     },
     // easily reset state using `$reset`
     clearLayout() {
