@@ -253,6 +253,9 @@ const askBeforeLeaving = (next: NavigationGuardNext) => {
     // files may not close it)
     confirm: (event: Event) => {
       event.preventDefault();
+      // discarded, as Close's Discard does: if the router sends this
+      // navigation on elsewhere (to /403, say), it does not ask again
+      editor.value?.session.getUndoManager().reset();
       layoutStore.closeHovers();
       next();
     },

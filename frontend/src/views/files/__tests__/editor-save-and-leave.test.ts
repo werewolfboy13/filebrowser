@@ -58,6 +58,7 @@ vi.mock("@/router", async () => {
         component: { render: () => h("p", { id: "settings" }, "settings") },
         meta: { requiresAuth: true },
       },
+      { path: "/403", component: { render: () => h("p", "forbidden") } },
     ],
   });
   return { default: router, router };
@@ -687,6 +688,35 @@ describe("leaving the files with unsaved text", { timeout: 60_000 }, () => {
     logout();
     await waitFor(() => expect(router.currentRoute.value.path).toBe("/login"));
     expect(promptNames()).toEqual([]);
+  });
+
+  // The router sends a user who may not see a page on to /403 (an admin's
+  // settings page left in the history): Discard was the answer for that
+  // navigation, the question does not ask again.
+  it("Discard, then the router sends on elsewhere: asked once", async () => {
+    reset();
+    const removeGuard = router.beforeResolve((to) =>
+      to.path === "/settings" ? { path: "/403" } : undefined
+    );
+    try {
+      await open("/files/a.txt");
+      const editor = await shownEditor("the content of a");
+      editor.setValue("precious edits of a");
+      expect(await leaving(() => router.push("/settings"))).toEqual({
+        route: "/files/a.txt",
+        prompts: ["discardEditorChanges"],
+      });
+      button("Discard").click();
+      await waitFor(() => expect(currentPath()).not.toBe("/files/a.txt"));
+      await new Promise((r) => setTimeout(r, 100));
+      expect({ route: currentPath(), prompts: promptNames() }).toEqual({
+        route: "/403",
+        prompts: [],
+      });
+      expect(puts).toEqual([]);
+    } finally {
+      removeGuard();
+    }
   });
 
   // The router sends a logged-in user on from the login page to the files,
