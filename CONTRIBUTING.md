@@ -162,7 +162,7 @@ The log of every run is public. It shows the name of the runner, the host name o
 
 A version is released by pushing its tag. The release job in [`.github/workflows/ci.yaml`](.github/workflows/ci.yaml) then builds the binaries and puts them on the fork's [releases page](https://github.com/werewolfboy13/filebrowser/releases), and builds the Docker image and pushes it to Docker Hub, under the name in the repository variable `IMAGE_NAME`, which is `werewolfboy13/filebrowser`. Without that variable the job publishes nothing, and like every job it runs on the self-hosted runner only: see [The Runner](#the-runner). The [README](README.md#maintainer-notes-releasing) lists what has to be set up in the repository first.
 
-The tag is made with Task, which runs [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) 13.3.0. It needs Go and pnpm. Run it on the branch that is released, with everything committed:
+The tag is made with Task, which runs [commit-and-tag-version](https://github.com/absolute-version/commit-and-tag-version) 13.3.0. It needs Go and pnpm. Only the tool itself is pinned: `pnpm dlx` fetches it without a lockfile, and it names most of what it depends on by a range, so every run takes the newest versions of those packages that fit, on the machine that holds the signing key. The release job does not use the tool. Run it on the branch that is released, with everything committed:
 
 ```bash
 # A release candidate. The first one of a version names the version: this tags v3.0.0-rc.1.

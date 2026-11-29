@@ -124,8 +124,10 @@ tasks:
           git commit -m 'chore(docs): update CLI documentation'
         fi
 
-  # The tool is pinned to one version, like everything else that a release runs. Where the links
-  # in the changelog go is set in .versionrc, so it does not depend on the clone's remotes.
+  # The tool is pinned to one version. What it depends on is not: `pnpm dlx` has no lockfile,
+  # and the tool names most of its dependencies by a range, so every run takes the newest
+  # versions that fit. Where the links in the changelog go is set in .versionrc, so it does not
+  # depend on the clone's remotes.
   release:dry-run:
     internal: true
     cmds:
