@@ -56,9 +56,13 @@ tasks:
       # The fork's first tag is a candidate. From the original project's last tag, this task would
       # tag v3.0.0 at once, a full release, and in a clone without tags v2.0.0. So it runs only
       # from a version tag of the fork, a v3 or later.
-      # Only a tag that is a version counts: the tool passes over any other, such as a moving v3.
-      - sh: 'git describe --tags --abbrev=0 --match "v*" 2> /dev/null | grep -Eq "^v([3-9]|[1-9][0-9]+)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"'
-        msg: "The last version tag is not one of this fork, a v3 or later. If this clone has no tags, run `git fetch --tags` first, or in a shallow clone `git fetch --tags --unshallow`, which also fetches the commits that the tags are on. If the last one is the original project's, a v2, this fork has no release candidate yet, and its first tag is one. Tag it first: task release:rc VERSION=3.0.0"
+      # The last tag that starts with a v has to be a version to the tool, which passes over
+      # any other and goes on from the tag before it: three numbers without leading zeros, and
+      # for a prerelease a hyphen and its name, in which a part that is all digits has no
+      # leading zero either. That is what the release job takes, too. So the task also refuses
+      # after v3.0.0-rc.01, and after a tag that is no version at all, such as a moving v3.
+      - sh: 'git describe --tags --abbrev=0 --match "v*" 2> /dev/null | grep -Eq "^v([3-9]|[1-9][0-9]+)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"'
+        msg: "The last tag that starts with a v is not a version of this fork, a v3 or later, such as v3.0.0-rc.1. If this clone has no tags, run `git fetch --tags` first, or in a shallow clone `git fetch --tags --unshallow`, which also fetches the commits that the tags are on. If the last one is the original project's, a v2, this fork has no release candidate yet, and its first tag is one. Tag it first: task release:rc VERSION=3.0.0"
     cmds:
       - task: release:check
       - task: release:docs
@@ -79,8 +83,8 @@ tasks:
         msg: "VERSION is the version without a v and without a suffix, 3.0.0 or later, such as 3.0.0: the versions before 3 are the original project's."
       - sh: '[ -z "{{.VERSION}}" ] || ! git rev-parse -q --verify "refs/tags/v{{.VERSION}}-rc.1" > /dev/null'
         msg: "v{{.VERSION}}-rc.1 exists. Run `task release:rc` without VERSION for the next candidate."
-      - sh: '[ -n "{{.VERSION}}" ] || git describe --tags --abbrev=0 --match "v*" 2> /dev/null | grep -Eq "^v([3-9]|[1-9][0-9]+)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.[0-9][0-9]*$"'
-        msg: "The last version tag is not a release candidate of this fork, a v3 or later. Name the version of the first one: task release:rc VERSION=3.0.0"
+      - sh: '[ -n "{{.VERSION}}" ] || git describe --tags --abbrev=0 --match "v*" 2> /dev/null | grep -Eq "^v([3-9]|[1-9][0-9]+)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.(0|[1-9][0-9]*)$"'
+        msg: "The last version tag is not a release candidate of this fork, a v3 or later, with a number without a leading zero. Name the version of the first one: task release:rc VERSION=3.0.0"
     cmds:
       - task: release:check
       - task: release:docs
