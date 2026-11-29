@@ -4,6 +4,14 @@ vars:
   # Whether a release is signed, its commit and its tag: -s for signed, '' for unsigned. This is
   # the one place that decides it.
   SIGN: -s
+  # The Git settings that the release tool runs with, put before its command as environment
+  # variables, which count for more than any configuration file. The tool reads the tags and
+  # the commits from `git log`, and passes it neither --no-show-signature nor a format for the
+  # tags. With log.showSignature set, the result of each signature check comes before the
+  # commit's message, and a signed `feat:` is no longer read as one. With format.pretty set to
+  # a format without the tags, the tool finds no tag, and takes the version to go on from as
+  # 1.0.0. Git reads these variables from version 2.31 on: release:check makes sure of it.
+  GIT_SETTINGS: GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=log.showSignature GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=format.pretty GIT_CONFIG_VALUE_1=medium
 
 tasks:
   build:frontend:
@@ -56,9 +64,13 @@ tasks:
       # The fork's first tag is a candidate. From the original project's last tag, this task would
       # tag v3.0.0 at once, a full release, and in a clone without tags v2.0.0. So it runs only
       # from a version tag of the fork, a v3 or later.
-      # Only a tag that is a version counts: the tool passes over any other, such as a moving v3.
-      - sh: 'git describe --tags --abbrev=0 --match "v*" 2> /dev/null | grep -Eq "^v([3-9]|[1-9][0-9]+)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$"'
-        msg: "The last version tag is not one of this fork, a v3 or later. If this clone has no tags, run `git fetch --tags` first, or in a shallow clone `git fetch --tags --unshallow`, which also fetches the commits that the tags are on. If the last one is the original project's, a v2, this fork has no release candidate yet, and its first tag is one. Tag it first: task release:rc VERSION=3.0.0"
+      # The last tag that starts with a v has to be a version to the tool, which passes over
+      # any other and goes on from the tag before it: three numbers without leading zeros, and
+      # for a prerelease a hyphen and its name, in which a part that is all digits has no
+      # leading zero either. That is what the release job takes, too. So the task also refuses
+      # after v3.0.0-rc.01, and after a tag that is no version at all, such as a moving v3.
+      - sh: 'git describe --tags --abbrev=0 --match "v*" 2> /dev/null | grep -Eq "^v([3-9]|[1-9][0-9]+)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"'
+        msg: "The last tag that starts with a v is not a version of this fork, a v3 or later, such as v3.0.0-rc.1. If this clone has no tags, run `git fetch --tags` first, or in a shallow clone `git fetch --tags --unshallow`, which also fetches the commits that the tags are on. If the last one is the original project's, a v2, this fork has no release candidate yet, and its first tag is one. Tag it first: task release:rc VERSION=3.0.0"
     cmds:
       - task: release:check
       - task: release:docs
@@ -72,12 +84,15 @@ tasks:
       # otherwise, and take the version from the commits, as `task release` does.
       FLAGS: '{{if .VERSION}}--release-as {{.VERSION}}-rc.1{{else}}--prerelease rc{{end}}'
     preconditions:
-      - sh: '[ -z "{{.VERSION}}" ] || printf "%s" "{{.VERSION}}" | grep -Eq "^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"'
-        msg: "VERSION is the version without a v and without a suffix, such as 3.0.0."
+      # A version of the fork is a v3 or later, here and in the release job, which takes no
+      # other tag: the versions before it are the original project's. grep looks at one line at
+      # a time, so a line break in the value is made a character that no version has first.
+      - sh: '[ -z "{{.VERSION}}" ] || printf "%s" "{{.VERSION}}" | tr "\n" "/" | grep -Eq "^([3-9]|[1-9][0-9]+)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"'
+        msg: "VERSION is the version without a v and without a suffix, 3.0.0 or later, such as 3.0.0: the versions before 3 are the original project's."
       - sh: '[ -z "{{.VERSION}}" ] || ! git rev-parse -q --verify "refs/tags/v{{.VERSION}}-rc.1" > /dev/null'
         msg: "v{{.VERSION}}-rc.1 exists. Run `task release:rc` without VERSION for the next candidate."
-      - sh: '[ -n "{{.VERSION}}" ] || git describe --tags --abbrev=0 --match "v*" | grep -q -e "-rc\.[0-9][0-9]*$"'
-        msg: "The last version tag is not a release candidate. Name the version of the first one: task release:rc VERSION=3.0.0"
+      - sh: '[ -n "{{.VERSION}}" ] || git describe --tags --abbrev=0 --match "v*" 2> /dev/null | grep -Eq "^v([3-9]|[1-9][0-9]+)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-rc\.(0|[1-9][0-9]*)$"'
+        msg: "The last version tag is not a release candidate of this fork, a v3 or later, with a number without a leading zero. Name the version of the first one: task release:rc VERSION=3.0.0"
     cmds:
       - task: release:check
       - task: release:docs
@@ -104,6 +119,14 @@ tasks:
         msg: "CHANGELOG.md has changes that are not committed, which a failed run leaves behind. Undo them first: git restore --staged --worktree CHANGELOG.md"
       - sh: 's=$(git log -1 --no-show-signature --format=%s); case "$s" in "chore(release): "[0-9]*) git tag --no-column --points-at HEAD | grep -qxF "v${s#chore(release): }" ;; esac'
         msg: "The last commit is a release commit without the tag of its version, which a run that failed at its tag leaves behind: another run would put its section in CHANGELOG.md a second time. Tag that commit by hand, with the version in its subject, as in `git tag -a{{if .SIGN}} {{.SIGN}}{{end}} v3.0.0-rc.1 -m 'chore(release): 3.0.0-rc.1'` for 3.0.0-rc.1. Or take the commit back with `git reset --keep HEAD~1` and run the task again. If Git then says that a file is not up to date, run `git status` and repeat the command"
+      # The tool has to see every version tag that leads to this commit: it goes on from the
+      # highest one it sees, and with none from 1.0.0. One setting that hides tags from it
+      # cannot be overruled from the environment, log.excludeDecoration, so the tags are read
+      # here the way the tool reads them, with the settings it gets, and counted against the
+      # tags that Git itself lists. The first test fails where Git does not take the settings
+      # from the environment at all.
+      - sh: '[ "$({{.GIT_SETTINGS}} git config --get format.pretty)" = medium ] && [ $({{.GIT_SETTINGS}} git log --decorate --no-color --date-order HEAD | grep -E "^commit [0-9a-f]+ \(" | grep -o "tag: v[^,)]*" | wc -l) -eq $(git tag --no-column --merged HEAD --list "v*" | wc -l) ]'
+        msg: "The release tool would not see every version tag of this branch, so it could take the version and the changelog from an older tag, or from none. It reads the tags from `git log --decorate`, and a setting hides some from it: most likely log.excludeDecoration, which `git config --show-origin --get-all log.excludeDecoration` shows. Take it out for the release. If it is not set, Git may be older than 2.31, which the release tasks need."
       - sh: '[ -z "{{.SIGN}}" ] || git commit-tree -S -m "signing check" "HEAD^{tree}" < /dev/null > /dev/null 2>&1'
         msg: "Git cannot sign a commit here, and a release is signed. It needs a signing key in the Git configuration, which CONTRIBUTING.md describes under Release. This shows Git's error and changes nothing: git commit-tree -S -m test 'HEAD^{tree}'"
 
@@ -117,18 +140,20 @@ tasks:
           git commit -m 'chore(docs): update CLI documentation'
         fi
 
-  # The tool is pinned to one version, like everything else that a release runs. Where the links
-  # in the changelog go is set in .versionrc, so it does not depend on the clone's remotes.
+  # The tool is pinned to one version. What it depends on is not: `pnpm dlx` has no lockfile,
+  # and the tool names most of its dependencies by a range, so every run takes the newest
+  # versions that fit. Where the links in the changelog go is set in .versionrc, so it does not
+  # depend on the clone's remotes.
   release:dry-run:
     internal: true
     cmds:
-      - pnpm dlx commit-and-tag-version@13.3.0 --dry-run {{.FLAGS}}
+      - '{{.GIT_SETTINGS}} pnpm dlx commit-and-tag-version@13.3.0 --dry-run {{.FLAGS}}'
 
   release:make:
     internal: true
     prompt: Do you wish to proceed?
     cmds:
-      - pnpm dlx commit-and-tag-version@13.3.0 {{.SIGN}} {{.FLAGS}}
+      - '{{.GIT_SETTINGS}} pnpm dlx commit-and-tag-version@13.3.0 {{.SIGN}} {{.FLAGS}}'
 
   docs:cli:generate:
     # Before the reference is deleted, not after.

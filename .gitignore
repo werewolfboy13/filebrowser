@@ -11,6 +11,11 @@ rice-box.go
 .DS_Store
 node_modules
 
+# The pnpm store, which pnpm puts at the root of the file system that the project is on when its
+# home directory is on another one: in a container that has the repository mounted, that root is
+# the repository. Left untracked, it would make the tree dirty, which GoReleaser refuses.
+.pnpm-store/
+
 # Local environment files, such as the .env file that Compose reads. They hold secrets.
 .env
 .env.*

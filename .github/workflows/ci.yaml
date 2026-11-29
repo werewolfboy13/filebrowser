@@ -210,10 +210,18 @@ jobs:
       # on the machine could read them and where the logout of another job would take them away.
       # Buildx keeps its builders there too. Docker then looks for Buildx where it is installed
       # for every user, and no longer in ~/.docker/cli-plugins.
+      # A directory alone does not keep a login in it. With no login in its settings yet, Docker
+      # looks for a credential helper on the PATH, docker-credential-pass or
+      # docker-credential-secretservice, and with one there hands the login to it: to the pass
+      # store or the keyring of the runner's account, which the runner does not empty. Settings
+      # that hold a login already end that search, so the directory starts with one, for a
+      # registry that does not exist and without a password. Every login of the job is then
+      # written to config.json in this directory.
       - name: Keep Docker's logins in the job's own directory
         if: env.DHI_LOGIN == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/docker"
+          printf '{"auths":{"placeholder.invalid":{}}}\n' > "$RUNNER_TEMP/docker/config.json"
           if ! DOCKER_CONFIG="$RUNNER_TEMP/docker" docker buildx version; then
             echo "::error::Docker Buildx was not found. The runner needs it installed for every user, as the docker-buildx-plugin package does, and not only in ~/.docker/cli-plugins."
             exit 1
@@ -225,6 +233,8 @@ jobs:
         with:
           # Named after the run, so that a builder that a killed job left behind can be told
           # apart. The action removes the builder, its container and its cache when the job ends.
+          # Nothing removes the builder of a job that was killed: CONTRIBUTING.md says how to
+          # find its container and its volume.
           name: filebrowser-ci-${{ github.run_id }}-${{ github.run_attempt }}
           # The builder is a privileged container. Left to itself, Buildx starts it from the tag
           # moby/buildkit:buildx-stable-1, which moves. This is BuildKit v0.35.1, and the digest
@@ -307,10 +317,14 @@ jobs:
           # characters and no plus sign, so build metadata, as in v3.0.0+build, is not taken.
           # A part of a prerelease's name that is all digits is a number as well, without a
           # leading zero: GoReleaser refuses v3.0.0-rc.01, and it runs after the image is pushed.
+          # The first number is 3 or more. The versions before v3 are the original project's:
+          # a tag such as v2.63.24 or v1.0.0 is not a release of this fork, and would move
+          # `latest` back to it. The release tasks of Taskfile.yml hold to the same rule.
+          major='([3-9]|[1-9][0-9]+)'
           number='(0|[1-9][0-9]*)'
           word="($number|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v$number\.$number\.$number(-$word(\.$word)*)?$ ]] || [ "${#GITHUB_REF_NAME}" -gt 128 ]; then
-            echo "::error::The tag has to be a version, such as v3.0.0, or v3.0.0-rc.1 for a prerelease: v, three numbers without leading zeros, and for a prerelease a hyphen and its name, in which a number has no leading zero either. It becomes the tag of the image."
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v$major\.$number\.$number(-$word(\.$word)*)?$ ]] || [ "${#GITHUB_REF_NAME}" -gt 128 ]; then
+            echo "::error::The tag has to be a version of this fork, v3 or later, such as v3.0.0, or v3.0.0-rc.1 for a prerelease: v, three numbers without leading zeros, the first of them 3 or more, and for a prerelease a hyphen and its name, in which a number has no leading zero either. It becomes the tag of the image."
             exit 1
           fi
 
@@ -393,9 +407,17 @@ jobs:
       # on the machine could read them and where the logout of another job would take them away.
       # Buildx keeps its builders there too. Docker then looks for Buildx where it is installed
       # for every user, and no longer in ~/.docker/cli-plugins.
+      # A directory alone does not keep a login in it. With no login in its settings yet, Docker
+      # looks for a credential helper on the PATH, docker-credential-pass or
+      # docker-credential-secretservice, and with one there hands the login to it: to the pass
+      # store or the keyring of the runner's account, which the runner does not empty. Settings
+      # that hold a login already end that search, so the directory starts with one, for a
+      # registry that does not exist and without a password. Every login of the job is then
+      # written to config.json in this directory.
       - name: Keep Docker's logins in the job's own directory
         run: |
           mkdir -p "$RUNNER_TEMP/docker"
+          printf '{"auths":{"placeholder.invalid":{}}}\n' > "$RUNNER_TEMP/docker/config.json"
           if ! DOCKER_CONFIG="$RUNNER_TEMP/docker" docker buildx version; then
             echo "::error::Docker Buildx was not found. The runner needs it installed for every user, as the docker-buildx-plugin package does, and not only in ~/.docker/cli-plugins."
             exit 1
@@ -423,6 +445,8 @@ jobs:
         with:
           # Named after the run, so that a builder that a killed job left behind can be told
           # apart. The action removes the builder, its container and its cache when the job ends.
+          # Nothing removes the builder of a job that was killed: CONTRIBUTING.md says how to
+          # find its container and its volume.
           name: filebrowser-ci-${{ github.run_id }}-${{ github.run_attempt }}
           # The builder is a privileged container. Left to itself, Buildx starts it from the tag
           # moby/buildkit:buildx-stable-1, which moves. This is BuildKit v0.35.1, and the digest
