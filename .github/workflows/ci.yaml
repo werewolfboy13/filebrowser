@@ -233,6 +233,8 @@ jobs:
         with:
           # Named after the run, so that a builder that a killed job left behind can be told
           # apart. The action removes the builder, its container and its cache when the job ends.
+          # Nothing removes the builder of a job that was killed: CONTRIBUTING.md says how to
+          # find its container and its volume.
           name: filebrowser-ci-${{ github.run_id }}-${{ github.run_attempt }}
           # The builder is a privileged container. Left to itself, Buildx starts it from the tag
           # moby/buildkit:buildx-stable-1, which moves. This is BuildKit v0.35.1, and the digest
@@ -443,6 +445,8 @@ jobs:
         with:
           # Named after the run, so that a builder that a killed job left behind can be told
           # apart. The action removes the builder, its container and its cache when the job ends.
+          # Nothing removes the builder of a job that was killed: CONTRIBUTING.md says how to
+          # find its container and its volume.
           name: filebrowser-ci-${{ github.run_id }}-${{ github.run_attempt }}
           # The builder is a privileged container. Left to itself, Buildx starts it from the tag
           # moby/buildkit:buildx-stable-1, which moves. This is BuildKit v0.35.1, and the digest

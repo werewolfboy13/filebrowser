@@ -143,7 +143,18 @@ The runner needs:
 
 Go, Node.js, pnpm, Task, golangci-lint and GoReleaser do not have to be installed: the jobs fetch the versions they need.
 
-What an account that may use Docker can do on a machine, a job can do: treat the runner's account as one with root. The jobs leave no login behind, and remove the Buildx builder they start, which is named `filebrowser-ci-` and the number of the run. The release job does leave its `arm64` emulator registered with the kernel, as said above. The jobs also keep what makes the next job faster, in the runner's directories and in the home directory of its account: the versions of Go and Node.js, the Go modules and the build cache, the pnpm store, the linter's cache, and the images of BuildKit and of the emulators. These grow with every new version, so clear them from time to time.
+What an account that may use Docker can do on a machine, a job can do: treat the runner's account as one with root. The jobs leave no login behind, and remove the Buildx builder they start, which is named `filebrowser-ci-` and the number of the run. The release job does leave its `arm64` emulator registered with the kernel, as said above.
+
+A job that is killed, by a crash of the runner or a restart of the machine during a build, does not get to remove its builder. The runner then empties the directory that Buildx knew the builder from, so `docker buildx ls` no longer lists it and `docker buildx rm` cannot remove it, while its container, which is privileged, keeps running, with its cache in a volume. Look for both after a job was killed, and while no job runs, since the builder of a running job has such a name too:
+
+```bash
+docker ps -a --filter name=buildx_buildkit_filebrowser-ci-
+docker rm -f <name>
+docker volume ls --filter name=buildx_buildkit_filebrowser-ci-
+docker volume rm <name>
+```
+
+The jobs keep what makes the next job faster, in the runner's directories and in the home directory of its account: the versions of Go and Node.js, the Go modules and the build cache, the pnpm store, the linter's cache, and the images of BuildKit and of the emulators. These grow with every new version, so clear them from time to time.
 
 The log of every run is public. It shows the name of the runner, the host name of the machine and the paths of the runner's directories. In the jobs that build the image it also shows what `docker version` and `docker info` say about the machine's Docker daemon, such as its version, how many containers and images it has, its registry mirrors and its proxy settings: the Docker actions print that, and have no setting to leave it out. The record of the build that they would attach to every run, and their summary of it, are turned off in the workflow.
 
