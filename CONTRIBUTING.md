@@ -200,6 +200,8 @@ The links in a new section of the changelog, to commits, comparisons and issues,
 
 The release job only takes a tag that is a version of this fork, a v3 or later: `v`, three numbers without leading zeros, the first of them 3 or more, and for a prerelease a hyphen and its name, in which a number has no leading zero either, such as `v3.0.0` or `v3.0.0-rc.1`. The versions before v3 are the original project's: the job refuses a tag such as `v2.63.24` or `v1.0.0` before it builds anything, so it publishes nothing for one and does not move `latest`, and the release tasks hold to the same rule. For a prerelease it pushes the image under that one tag and marks the GitHub release as a prerelease. For a full release it also moves the image tags `v3` and `latest`.
 
+It moves them without looking at what they point to. **Never run the run of an older release again once a newer one is out**, which GitHub allows for 30 days, and do not tag a version below the newest release, such as a `v3.0.1` after `v3.1.0`: either moves `latest` and `v3` back to the older version. The image is pushed before GoReleaser runs, so a run that is started again does this even though GoReleaser then fails on the release that exists already. If it happened, put the tags back on the newest release, as in `docker buildx imagetools create -t werewolfboy13/filebrowser:latest -t werewolfboy13/filebrowser:v3 werewolfboy13/filebrowser:v3.1.0`.
+
 ## Translations
 
 The Transifex integration stopped on 2026-09-01 and translations submitted there no longer reach this repository. Locale files live in [`frontend/src/i18n`](frontend/src/i18n) and can be edited directly.
