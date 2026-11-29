@@ -210,10 +210,18 @@ jobs:
       # on the machine could read them and where the logout of another job would take them away.
       # Buildx keeps its builders there too. Docker then looks for Buildx where it is installed
       # for every user, and no longer in ~/.docker/cli-plugins.
+      # A directory alone does not keep a login in it. With no login in its settings yet, Docker
+      # looks for a credential helper on the PATH, docker-credential-pass or
+      # docker-credential-secretservice, and with one there hands the login to it: to the pass
+      # store or the keyring of the runner's account, which the runner does not empty. Settings
+      # that hold a login already end that search, so the directory starts with one, for a
+      # registry that does not exist and without a password. Every login of the job is then
+      # written to config.json in this directory.
       - name: Keep Docker's logins in the job's own directory
         if: env.DHI_LOGIN == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/docker"
+          printf '{"auths":{"placeholder.invalid":{}}}\n' > "$RUNNER_TEMP/docker/config.json"
           if ! DOCKER_CONFIG="$RUNNER_TEMP/docker" docker buildx version; then
             echo "::error::Docker Buildx was not found. The runner needs it installed for every user, as the docker-buildx-plugin package does, and not only in ~/.docker/cli-plugins."
             exit 1
@@ -397,9 +405,17 @@ jobs:
       # on the machine could read them and where the logout of another job would take them away.
       # Buildx keeps its builders there too. Docker then looks for Buildx where it is installed
       # for every user, and no longer in ~/.docker/cli-plugins.
+      # A directory alone does not keep a login in it. With no login in its settings yet, Docker
+      # looks for a credential helper on the PATH, docker-credential-pass or
+      # docker-credential-secretservice, and with one there hands the login to it: to the pass
+      # store or the keyring of the runner's account, which the runner does not empty. Settings
+      # that hold a login already end that search, so the directory starts with one, for a
+      # registry that does not exist and without a password. Every login of the job is then
+      # written to config.json in this directory.
       - name: Keep Docker's logins in the job's own directory
         run: |
           mkdir -p "$RUNNER_TEMP/docker"
+          printf '{"auths":{"placeholder.invalid":{}}}\n' > "$RUNNER_TEMP/docker/config.json"
           if ! DOCKER_CONFIG="$RUNNER_TEMP/docker" docker buildx version; then
             echo "::error::Docker Buildx was not found. The runner needs it installed for every user, as the docker-buildx-plugin package does, and not only in ~/.docker/cli-plugins."
             exit 1
