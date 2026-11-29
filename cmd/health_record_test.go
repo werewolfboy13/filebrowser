@@ -518,7 +518,7 @@ func TestHealthTargetForARecord(t *testing.T) {
 		},
 		"every IPv6 address": {
 			record: listenRecord{Address: "[::]", Port: "8080"},
-			want:   healthTarget{url: "http://[::1]:8080/health"},
+			want:   healthTarget{url: "http://localhost:8080/health"},
 		},
 		"TLS and a base URL": {
 			record: listenRecord{Address: "127.0.0.1", Port: "8443", TLS: true, BaseURL: "/files/"},

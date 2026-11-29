@@ -86,6 +86,8 @@ func TestLocalAddressesResolvesAHostName(t *testing.T) {
 		"loopback":          {"127.0.1.1"},
 		"loopback6":         {"::1"},
 		"both":              {"fd00::2", "172.17.0.2"},
+		"twice":             {"172.17.0.2", "127.0.0.1", "172.17.0.2"},
+		"twice-as-ipv6":     {"172.17.0.2", "::ffff:172.17.0.2", "fd00::2"},
 		"here-and-there":    {"192.0.2.1", "172.17.0.2", "2001:db8::1"},
 		"files.example.net": {"192.0.2.1", "2001:db8::1"},
 		"neighbour":         {"172.17.0.3"},
@@ -106,6 +108,10 @@ func TestLocalAddressesResolvesAHostName(t *testing.T) {
 		{address: "loopback", want: true, lookup: true, ofName: []string{"127.0.1.1"}},
 		{address: "loopback6", want: true, lookup: true, ofName: []string{"::1"}},
 		{address: "both", want: true, lookup: true, ofName: []string{"fd00::2", "172.17.0.2"}},
+		// An address that the name has twice is this machine's once, also
+		// when it is written as an IPv6 address the second time.
+		{address: "twice", want: true, lookup: true, ofName: []string{"172.17.0.2", "127.0.0.1"}},
+		{address: "twice-as-ipv6", want: true, lookup: true, ofName: []string{"172.17.0.2", "fd00::2"}},
 		// Not the address of the name that is another machine's.
 		{address: "here-and-there", want: true, lookup: true, ofName: []string{"172.17.0.2"}},
 
@@ -245,5 +251,56 @@ func TestHealthConnectsToTheLocalAddressesOfARecordedName(t *testing.T) {
 	srv.Close()
 	if err := runHealthTestCmd(); err == nil {
 		t.Error("expected an error: the server no longer listens")
+	}
+}
+
+// A recorded name can have the address of the server twice: two lines of
+// /etc/hosts, or an --add-host that repeats what Docker wrote. The addresses
+// of a name are connected to at the same time, so the server got two
+// connections for one check. One carried the request. The other was closed
+// unused, which a server that serves TLS itself logs as "TLS handshake error
+// ... EOF": a line for every check, every 5 seconds. An address is connected
+// to once.
+func TestHealthConnectsOnceToAnAddressTheNameHasTwice(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(envConfig, "")
+
+	srv := httptest.NewServer(healthyHandler("/health"))
+	defer srv.Close()
+	host, port := hostAndPort(t, srv)
+
+	stubInterfaceAddrs(t, "172.17.0.2/16")
+	stubHostLookup(t, map[string][]string{"twice.invalid": {host, "172.17.0.2", host}})
+	dials := stubHealthDial(t, host, map[string]string{"172.17.0.2": dialRefuses})
+
+	path := filepath.Join(t.TempDir(), "health.json")
+	t.Setenv(envHealthFile, path)
+	writeRecordFile(t, path, listenRecord{
+		PID:       os.Getpid(),
+		StartTime: processStartTime(os.Getpid()),
+		Address:   "twice.invalid",
+		Port:      port,
+	})
+
+	want := healthTarget{url: "http://twice.invalid:" + port + "/health", addresses: host + " 172.17.0.2"}
+	if got := resolvedHealthTarget(t); got != want {
+		t.Errorf("target = %+v, want %+v", got, want)
+	}
+
+	if err := runHealthTestCmd(); err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+
+	// The address of the server once. The other address may not have been
+	// tried yet when the server has answered, and the stub fails the test for
+	// any address that is not one of the two.
+	times := 0
+	for _, dialled := range dials.dialled() {
+		if dialled == host {
+			times++
+		}
+	}
+	if times != 1 {
+		t.Errorf("the check connected to %s %d times (%q), want once", host, times, dials.dialled())
 	}
 }
