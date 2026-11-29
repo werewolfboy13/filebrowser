@@ -10,7 +10,7 @@ docker compose -f compose.yaml -f compose.caddy.yaml up --build -d
 With the two files together:
 
 - Caddy answers on ports 80 and 443 of the machine. It gets a certificate for the site, renews it, and redirects HTTP to HTTPS.
-- File Browser is no longer published on port 8000. It is on a Docker network of its own, without a way out, that only Caddy is on with it.
+- File Browser is no longer published on port 8000. It is on a Docker network without a way out, where Caddy is the only other container.
 - Caddy runs like File Browser does: as a regular user, without capabilities, on a read-only root filesystem. It writes to one volume, `filebrowser_caddy_data`, which holds the certificates and their keys.
 - Caddy's administration API is off.
 
@@ -86,21 +86,23 @@ File Browser does not refuse a request that comes without the path, and Caddy pa
 
 File Browser slows down repeated failed logins by user and by the address of the client. It has no setting for which proxy to trust: when a connection comes from a private address, as Caddy's does, it takes the last entry of the `X-Forwarded-For` header for the address of the client. The address in its log, which the [Fail2ban](#fail2ban) filter below reads, comes from `X-Forwarded-For` and `X-Real-IP`.
 
-The Caddyfile sets both headers to the one address that the connection to Caddy came from. Whatever a client sends in them is dropped, so a client can neither take another address for every guess nor make its attempts count against someone else. And since File Browser is on a network that only Caddy is on, no other container can reach it with headers of its own making.
+The Caddyfile sets both headers to the one address that the connection to Caddy came from. Whatever a client sends in them is dropped, so a client can neither take another address for every guess nor make its attempts count against someone else. And since Caddy is the only other container on File Browser's network, no other container can reach File Browser with headers of its own making. That changes with [`compose.redis.yaml`](../compose.redis.yaml): see [What It Does Not Do](#what-it-does-not-do).
 
 That address is only as good as what Docker gives to Caddy:
 
 - **Docker Engine on Linux**, set up as usual, passes on the address of the client.
 - **Docker Desktop**, and rootless Docker as it is set up by default, connect to the container themselves, as do other setups in which Docker's own proxy carries the connection. Caddy then sees one address of Docker's for every client, and so does File Browser: a wrong password counts against everyone who logs in as that user, wherever they are. To find out, log in with a wrong password and read the address in `docker compose logs filebrowser`.
 - **With another proxy or a CDN in front of Caddy**, Caddy sees that proxy's address. Name its addresses as `trusted_proxies` in the Caddyfile, with `trusted_proxies_strict`, where a comment shows the two lines. Caddy then takes the client's address from what that proxy says, and passes it on.
-- **The machine that runs Docker** may still be able to connect to the container of File Browser directly, at its address on the Docker network, past Caddy: on Linux that depends on the version of Docker. Whoever can, which is at most the people with an account on that machine, can send any header that way.
+- **The machine that runs Docker** can connect to the container of File Browser directly, at its address on the Docker network, past Caddy. Docker gives that machine an address on every network, the ones without a way out included. A program on the machine, or a container that uses the machine's network (`network_mode: host`), can send any header that way, and File Browser takes the address of the client from it. On Linux that is open to everyone with an account on the machine. With Docker Desktop the machine is Docker's virtual machine, and the computer itself does not reach that address (tried on macOS).
+
+  Docker Engine 28.0 and later can keep the machine off the network. [`compose.caddy.yaml`](../compose.caddy.yaml) has the two lines for it at its `caddy` network, commented out (`gateway_mode_ipv4: isolated`). Adding or removing them takes `docker compose -f compose.yaml -f compose.caddy.yaml down` and then `up -d`, which keeps the volumes. With `up -d` alone, Compose replaces the network while File Browser runs, File Browser loses its name on it, and Caddy answers `503` until the `down` and `up`. With `compose.redis.yaml` the two lines are of little use, as File Browser is then on a second network that the machine is always on.
 
 ### What It Does Not Do
 
 - **No authentication of its own.** The [README](../README.md#security) asks for a proxy that terminates TLS and authenticates. This one does the first. Everyone who reaches the site reaches File Browser's login page.
 - **Not for the [proxy header](authentication.md#proxy-header) login as it is.** With that method File Browser takes the name of the user from a header, and this Caddyfile passes on every header that a client sends. Use it only with a Caddyfile that authenticates the user and sets that header itself.
 - **No way out for File Browser.** On its network it reaches Caddy and nothing else, which is all it needs, with one exception: the [reCAPTCHA](authentication.md#json-auth-default) check of the login asks Google's service, and fails. For that, File Browser needs the `default` network as well, in a Compose file of your own.
-- **With [`compose.redis.yaml`](../compose.redis.yaml) as well**, File Browser is on three networks: Caddy's, Redis's and `default`, which that file names and which has a way out. It is still not published.
+- **With [`compose.redis.yaml`](../compose.redis.yaml) as well**, File Browser is on three networks: Caddy's, Redis's and `default`, which that file names and which has a way out. It is still not published. Caddy is then not the only container that can connect to it: the Redis container shares a network with it, and so does whatever else is put on `default`, where these files put Caddy alone. The machine that runs Docker reaches it on `default`, whatever is set for the `caddy` network. The networks are what `docker compose config` shows for the three files; the stack was not run with Redis.
 - **No HTTP/3.** It needs UDP port 443 published too, and Caddy would tell browsers to come back for it on port 443 whatever port is published. The Caddyfile says where it is turned off.
 - **No access log, and a filtered error log.** Caddy logs its start, its certificates and its errors. An error entry carries the request it is about: Caddy writes one for every request that it answers with `502` or `503` while File Browser is down, and one for a transfer that the client breaks off. The Caddyfile filters every entry (`log default`):
   - No header is logged, of the request or of the answer. That leaves out the `X-Auth` header, which is the session of the user, the password of a share, and the `Referer`, which is the address of the page.

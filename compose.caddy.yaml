@@ -1,7 +1,7 @@
 # Adds Caddy to compose.yaml, as the reverse proxy with TLS that File Browser should have in front
 # of it. Caddy takes ports 80 and 443 of the machine, gets a certificate for the site and renews
 # it, and passes the requests on. File Browser itself is no longer published: it is on a network
-# that only Caddy is on with it. docs/deployment.md has the details.
+# without a way out, where Caddy is the only other container. docs/deployment.md has the details.
 #
 #   docker compose -f compose.yaml -f compose.caddy.yaml up --build -d
 #
@@ -77,9 +77,19 @@ services:
       - caddy
 
 networks:
-  # File Browser is reachable from Caddy only, and reaches nothing outside this network.
+  # File Browser reaches nothing outside this network, and Caddy is the only other container on
+  # it. The machine that runs Docker is on it too: Docker gives that machine an address on every
+  # network, so a program there can connect to File Browser directly, past Caddy.
+  #
+  # Docker Engine 28.0 and later can keep the machine off the network, with the two lines that
+  # are commented out below. Adding or removing them takes `down` and then `up`. With `up` alone,
+  # Compose replaces the network while File Browser runs, File Browser loses its name on it, and
+  # Caddy answers 503. With compose.redis.yaml they are of little use: File Browser is then on
+  # the `default` network as well, which the machine is always on.
   caddy:
     internal: true
+    # driver_opts:
+    #   com.docker.network.bridge.gateway_mode_ipv4: isolated
 
 volumes:
   caddy_data:
