@@ -26,6 +26,10 @@ Where the server listens is looked up in this order:
   only the addresses of that name that are this machine's are connected to.
 - The FB_ environment variables and the configuration file.
 
+A server on localhost, on [::] or on an empty address is checked at
+localhost, and only ever at the loopback addresses of that name: any other
+address that the hosts file or DNS give it is refused, not connected to.
+
 The database is not read, because the running server holds it locked. So
 without FB_HEALTH_FILE, a value that only the database has, or that was given
 to the server as a flag, has to be given to this command as a flag too.
