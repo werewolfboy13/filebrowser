@@ -1,0 +1,84 @@
+# Adds Caddy to compose.yaml, as the reverse proxy with TLS that File Browser should have in front
+# of it. Caddy takes ports 80 and 443 of the machine, gets a certificate for the site and renews
+# it, and passes the requests on. File Browser itself is no longer published: it is on a network
+# that only Caddy is on with it. docs/deployment.md has the details.
+#
+#   docker compose -f compose.yaml -f compose.caddy.yaml up --build -d
+#
+# The settings, in the environment or in a .env file next to this one:
+#
+#   CADDY_SITE_ADDRESS  The name of the site, such as files.example.com, which must lead to this
+#                       machine in the DNS, with ports 80 and 443 reachable from the internet, for
+#                       Caddy to get a certificate from Let's Encrypt. The default is localhost,
+#                       with a certificate that Caddy signs itself.
+#   CADDY_HTTP_PORT     The ports of the machine that Caddy answers on, 80 and 443 by default, on
+#   CADDY_HTTPS_PORT    every address of the machine. With an address in front, on that address
+#                       only: 127.0.0.1:8443. Caddy redirects HTTP to HTTPS on port 443, and gets
+#                       public certificates over 80 and 443, so other ports are for trying it out.
+#   FB_BASE_URL         The path that File Browser is served under, such as /files, without a
+#                       slash at the end. Empty by default, for the root of the site.
+#
+# FILEBROWSER_PORT is not used with this file.
+#
+# The Caddy image is a Docker Hardened Image, which needs a `docker login dhi.io` to pull.
+
+services:
+  filebrowser:
+    # Caddy is the only way in, so the port that compose.yaml publishes is taken back. The !reset
+    # tag needs Docker Compose 2.18.0 or later.
+    ports: !reset []
+    environment:
+      # Caddy's health check has to know the path too, so both get it from here.
+      FB_BASE_URL: ${FB_BASE_URL:-}
+    networks:
+      - caddy
+
+  caddy:
+    image: dhi.io/caddy:2
+    restart: unless-stopped
+    # Caddy gives the requests in progress 8 seconds to finish (grace_period in the Caddyfile).
+    # This has to be longer, or Docker kills it first.
+    stop_grace_period: 15s
+    # As for File Browser. Caddy writes its certificates and their keys to the volume below and
+    # nothing else: it keeps no copy of its configuration (persist_config off in the Caddyfile).
+    cap_drop:
+      - ALL
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    # The image's own user. It can listen on ports 80 and 443 because Docker lets every user in a
+    # container listen on the ports below 1024.
+    user: '65532:65532'
+    pids_limit: 256
+    # There is no health check. The image has no shell and no program that could ask Caddy how it
+    # is, and Caddy's own commands for that go through the administration API, which is off.
+    # Caddy checks File Browser itself, and answers 502 or 503 while File Browser is down.
+    environment:
+      CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-localhost}
+      FB_BASE_URL: ${FB_BASE_URL:-}
+    depends_on:
+      filebrowser:
+        condition: service_healthy
+    ports:
+      - '${CADDY_HTTP_PORT:-80}:80'
+      - '${CADDY_HTTPS_PORT:-443}:443'
+    volumes:
+      # The configuration, docker/caddy/Caddyfile. Caddy reads it when it starts, so a change
+      # takes a restart: `docker compose -f compose.yaml -f compose.caddy.yaml restart caddy`.
+      # The directory is mounted and not the file, which an editor may replace by a new one
+      # that a container that exists does not get to see.
+      - ./docker/caddy:/etc/caddy:ro
+      # The certificates, their keys and the account at Let's Encrypt. Without them Caddy asks
+      # for new certificates at every start, and Let's Encrypt only gives so many a week.
+      - caddy_data:/data
+    networks:
+      - default
+      - caddy
+
+networks:
+  # File Browser is reachable from Caddy only, and reaches nothing outside this network.
+  caddy:
+    internal: true
+
+volumes:
+  caddy_data:

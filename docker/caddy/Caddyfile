@@ -1,0 +1,121 @@
+# Caddy as the reverse proxy in front of File Browser, for compose.caddy.yaml. It answers on ports
+# 80 and 443, gets the certificate of the site and renews it, and passes the requests on to File
+# Browser. docs/deployment.md describes the setup and what it does not do.
+#
+# The two variables are set by compose.caddy.yaml, from the environment or the .env file:
+# CADDY_SITE_ADDRESS, the name of the site, and FB_BASE_URL, the path File Browser is served under.
+{
+	# No administration API. Nothing changes this configuration while Caddy runs, so a change to
+	# this file takes a restart of the container, and Caddy keeps no copy of the configuration.
+	admin off
+	persist_config off
+
+	# For a name that is not public, such as localhost, Caddy signs the certificate with an
+	# authority of its own. In a container there is no trust store to install that authority's
+	# certificate into: docs/deployment.md says where to get it.
+	skip_install_trust
+
+	# When it is told to stop, Caddy gives the requests in progress this long to finish, as File
+	# Browser does. The stop_grace_period in compose.caddy.yaml has to be longer.
+	grace_period 8s
+
+	servers {
+		# No HTTP/3. It needs UDP port 443 published as well, and Caddy tells browsers to come
+		# back for it on port 443, which is wrong when another port of the machine is published.
+		protocols h1 h2
+
+		# A request has this long to send its header, and a connection may stay open this long
+		# between two requests. There is on purpose no limit on the time a request body or an
+		# answer takes (read_body, write): an upload or a download takes as long as the file is
+		# large. File Browser limits the bodies that have no reason to be slow itself.
+		timeouts {
+			read_header 30s
+			idle 2m
+		}
+
+		# Caddy takes the address a connection comes from for the address of the client, and
+		# ignores what the request says about it. Only when another proxy that you run, or a
+		# CDN, is in front of Caddy, name the addresses of that proxy here. Caddy then takes
+		# the last address in X-Forwarded-For that is not one of them:
+		#
+		# trusted_proxies static 203.0.113.0/24
+		# trusted_proxies_strict
+	}
+}
+
+{$CADDY_SITE_ADDRESS:localhost} {
+	# A name that is not public and that Caddy does not know as such (it knows localhost, IP
+	# addresses, and the names that end in .localhost, .local, .internal or .home.arpa) needs
+	# this line, or Caddy asks Let's Encrypt for a certificate that it cannot get:
+	#
+	# tls internal
+
+	# Browsers that have seen this header only come back over HTTPS. It is not sent for
+	# localhost, where it would apply to every other server on that name, whatever its port. File
+	# Browser sends the headers about frames, referrers and content security itself, so they are
+	# not set here.
+	@named not host localhost
+	header @named Strict-Transport-Security "max-age=31536000"
+
+	# File Browser sends this header with its pages and with files. The question mark adds it to
+	# the answers that come without it, and leaves the others alone.
+	header ?X-Content-Type-Options nosniff
+
+	# Pages and the answers of the API are compressed. File Browser compresses its scripts
+	# itself, and Caddy leaves alone an answer that is compressed already. Files are passed on
+	# as they are: a compressed download has no length, so the browser can neither show how far
+	# it is nor continue it after a break.
+	@notFiles not path */api/raw/* */api/public/dl/*
+	encode @notFiles zstd gzip
+
+	# There is on purpose no request_body limit: Caddy passes a body on as it arrives, whatever
+	# its size, and File Browser decides what a user may upload.
+	reverse_proxy filebrowser:80 {
+		# File Browser counts failed logins by the address of the client, which it reads from
+		# the last entry of X-Forwarded-For. Its log takes X-Real-IP when the address in
+		# X-Forwarded-For is a private one. Both are set to the one address that Caddy has
+		# for the client, so nothing that a client sends in these headers gets through.
+		header_up X-Forwarded-For {client_ip}
+		header_up X-Real-IP {client_ip}
+
+		# Caddy asks File Browser how it is. Once File Browser has not answered twice in a
+		# row, or not with 200, Caddy answers 503 itself until it does again.
+		health_uri {$FB_BASE_URL}/health
+		health_interval 5s
+		health_timeout 3s
+		health_fails 2
+
+		transport http {
+			dial_timeout 5s
+
+			# File Browser closes a connection that has been idle for 120 seconds
+			# (IdleTimeout in cmd/root.go). Caddy has to give up an idle connection before
+			# that, or it sends a request on a connection that is being closed, and the
+			# client gets a 502. Caddy's own default is 2 minutes, the same 120 seconds.
+			keepalive 90s
+
+			# No response_header_timeout, read_timeout or write_timeout: File Browser
+			# answers a copy or a move when it is done, and a slow client makes an upload
+			# or a download stand still for a while.
+		}
+	}
+}
+
+# Under a path: set FB_BASE_URL=/files in the .env file, without a slash at the end. File Browser
+# then makes its links with /files in front, and the health check above follows. The site block
+# above works as it is. File Browser does not refuse a request that comes without the path, so
+# the rest of the site shows File Browser too.
+#
+# To keep File Browser to its path, or to serve something else on the same name, put the
+# reverse_proxy block above into a handle block for that path, and give the rest another one.
+# It is handle and not handle_path: File Browser takes the path off itself.
+#
+#	@filebrowser path /files /files/*
+#	handle @filebrowser {
+#		reverse_proxy filebrowser:80 {
+#			...
+#		}
+#	}
+#	handle {
+#		respond "Nothing here" 404
+#	}
