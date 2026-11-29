@@ -15,8 +15,9 @@
 #   CADDY_HTTPS_PORT    every address of the machine. With an address in front, on that address
 #                       only: 127.0.0.1:8443. Caddy redirects HTTP to HTTPS on port 443, and gets
 #                       public certificates over 80 and 443, so other ports are for trying it out.
-#   FB_BASE_URL         The path that File Browser is served under, such as /files, without a
-#                       slash at the end. Empty by default, for the root of the site.
+#   FB_BASE_URL         The path that File Browser is served under, such as /files: with a
+#                       slash in front, and with or without one at the end. Empty by default, for
+#                       the root of the site.
 #
 # FILEBROWSER_PORT is not used with this file.
 #
@@ -28,7 +29,8 @@ services:
     # tag needs Docker Compose 2.18.0 or later.
     ports: !reset []
     environment:
-      # Caddy's health check has to know the path too, so both get it from here.
+      # Caddy does not need to know the path: it passes requests on as they are, and its health
+      # check asks for /health, which File Browser answers without the path in front as well.
       FB_BASE_URL: ${FB_BASE_URL:-}
     networks:
       - caddy
@@ -55,7 +57,6 @@ services:
     # Caddy checks File Browser itself, and answers 502 or 503 while File Browser is down.
     environment:
       CADDY_SITE_ADDRESS: ${CADDY_SITE_ADDRESS:-localhost}
-      FB_BASE_URL: ${FB_BASE_URL:-}
     depends_on:
       filebrowser:
         condition: service_healthy

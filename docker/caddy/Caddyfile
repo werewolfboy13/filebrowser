@@ -2,8 +2,8 @@
 # 80 and 443, gets the certificate of the site and renews it, and passes the requests on to File
 # Browser. docs/deployment.md describes the setup and what it does not do.
 #
-# The two variables are set by compose.caddy.yaml, from the environment or the .env file:
-# CADDY_SITE_ADDRESS, the name of the site, and FB_BASE_URL, the path File Browser is served under.
+# CADDY_SITE_ADDRESS, the name of the site, is set by compose.caddy.yaml, from the environment or
+# the .env file.
 {
 	# No administration API. Nothing changes this configuration while Caddy runs, so a change to
 	# this file takes a restart of the container, and Caddy keeps no copy of the configuration.
@@ -79,8 +79,12 @@
 		header_up X-Real-IP {client_ip}
 
 		# Caddy asks File Browser how it is. Once File Browser has not answered twice in a
-		# row, or not with 200, Caddy answers 503 itself until it does again.
-		health_uri {$FB_BASE_URL}/health
+		# row, or not with 200, Caddy answers 503 itself until it does again. File Browser
+		# answers /health whatever path it is served under (FB_BASE_URL), so that path is not
+		# part of the address. The one exception is a path that /health itself begins with,
+		# such as /health or /he: File Browser then redirects to its page, which Caddy follows.
+		health_uri /health
+		health_follow_redirects
 		health_interval 5s
 		health_timeout 3s
 		health_fails 2
@@ -101,10 +105,10 @@
 	}
 }
 
-# Under a path: set FB_BASE_URL=/files in the .env file, without a slash at the end. File Browser
-# then makes its links with /files in front, and the health check above follows. The site block
-# above works as it is. File Browser does not refuse a request that comes without the path, so
-# the rest of the site shows File Browser too.
+# Under a path: set FB_BASE_URL=/files in the .env file. File Browser then makes its links with
+# /files in front. The site block above works as it is, as nothing in it names the path. File
+# Browser does not refuse a request that comes without the path, so the rest of the site shows
+# File Browser too.
 #
 # To keep File Browser to its path, or to serve something else on the same name, put the
 # reverse_proxy block above into a handle block for that path, and give the rest another one.

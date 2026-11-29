@@ -32,7 +32,7 @@ The settings, all of them optional, in the environment or in the `.env` file:
 | `CADDY_SITE_ADDRESS` | `localhost` | The name of the site. Several names, separated by a comma and a space, get a certificate each. |
 | `CADDY_HTTP_PORT` | `80` | The port of the machine for HTTP. With an address in front, such as `127.0.0.1:8080`, Caddy is published on that address only. |
 | `CADDY_HTTPS_PORT` | `443` | The same for HTTPS. |
-| `FB_BASE_URL` | empty | The path File Browser is served under: see [Under a Path](#under-a-path). |
+| `FB_BASE_URL` | empty | The path File Browser is served under, such as `/files`: see [Under a Path](#under-a-path). |
 
 `FILEBROWSER_PORT` has no use with `compose.caddy.yaml`. `FILEBROWSER_IMAGE`, `VERSION` and `GIT_SHA` work as without it.
 
@@ -70,13 +70,15 @@ curl --cacert ~/caddy-root.crt https://localhost:8443/health
 
 ### Under a Path
 
-To serve File Browser as `https://files.example.com/files/` instead of at the root of the site, set the path in the `.env` file, without a slash at the end:
+To serve File Browser as `https://files.example.com/files/` instead of at the root of the site, set the path in the `.env` file:
 
 ```sh
 FB_BASE_URL=/files
 ```
 
-`compose.caddy.yaml` gives it to File Browser, which then makes its links with that path in front, and to Caddy, for its health check. Caddy passes the path on as it is.
+The path starts with a slash. One at the end makes no difference: `/files/` is the same as `/files`. Without the slash in front (`files`), File Browser fails its own health check, and Compose does not start Caddy.
+
+`compose.caddy.yaml` gives the path to File Browser, which then makes its links with it in front. Caddy does not have to know it: it passes the path on as it is, and its health check asks File Browser for `/health`, which File Browser answers without the path in front as well.
 
 File Browser does not refuse a request that comes without the path, and Caddy passes on every request, so the rest of the site shows File Browser as well. To keep it to its path, or to serve something else on the same name next to it, the Caddyfile has to say which requests go where. A comment at its end shows how.
 
