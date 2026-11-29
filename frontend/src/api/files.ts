@@ -7,7 +7,11 @@ import { isEncodableResponse, makeRawResource } from "@/utils/encodings";
 import { logout } from "@/utils/auth";
 
 export async function fetch(url: string, signal?: AbortSignal) {
-  const encoding = isEncodableResponse(url);
+  // The raw content (of a CSV file) only for a user who may download it:
+  // to anyone else the server answers that with 202 and no file at all.
+  // They get the file's JSON, without its content, as for any text file.
+  const encoding =
+    isEncodableResponse(url) && useAuthStore().user?.perm.download === true;
   url = removePrefix(url);
   const res = await fetchURL(`/api/resources${url}`, {
     signal,

@@ -861,6 +861,117 @@ describe("a question asked over another one", { timeout: 60_000 }, () => {
     expect(puts).toEqual([]);
   });
 
+  // The same Discard while a save (Ctrl+S) is on its way: it put back the
+  // text from before that save. The user stays, and once the PUT landed the
+  // editor showed that old text as unsaved, while the file held the saved
+  // one; the next save wrote the old text over it. Discard drops what is
+  // not being saved: the editor shows the text on its way to the file.
+  async function discardWhileSaving(answer = 200) {
+    putStatus = answer;
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("saved text");
+    hold.method = "PUT";
+    hold.path = "/api/resources/a.txt";
+    ctrlS();
+    expect(puts).toEqual([{ url: "/api/resources/a.txt", body: "saved text" }]);
+    void router.push("/files/b.txt");
+    await waitFor(() =>
+      expect(promptNames()).toEqual(["discardEditorChanges"])
+    );
+    void router.push("/files/");
+    await waitFor(() => expect(promptNames().length).toBe(2));
+    button("Cancel").click();
+    await waitFor(() =>
+      expect(promptNames()).toEqual(["discardEditorChanges"])
+    );
+    button("Discard").click();
+    await new Promise((r) => setTimeout(r, 150));
+    return editor;
+  }
+  const shownNow = () => {
+    const shown = ace.edit(editorEl()!);
+    return {
+      shown: shown.getValue(),
+      clean: shown.session.getUndoManager().isClean(),
+    };
+  };
+  const putAnswered = async () => {
+    hold.path = "";
+    hold.release();
+    await waitFor(() =>
+      expect(
+        vi.mocked(buttons.success).mock.calls.length +
+          showError.mock.calls.length
+      ).toBeGreaterThan(0)
+    );
+  };
+
+  it("Discard while a save is on its way: the saved text, and the next save keeps it", async () => {
+    reset();
+    await discardWhileSaving();
+    expect({ route: currentPath(), ...shownNow() }).toEqual({
+      route: "/files/a.txt",
+      shown: "saved text",
+      clean: true,
+    });
+    await putAnswered();
+    expect({
+      ...shownNow(),
+      file: RESOURCES["/api/resources/a.txt"].content,
+    }).toEqual({ shown: "saved text", clean: true, file: "saved text" });
+    vi.mocked(buttons.success).mockClear();
+    ctrlS();
+    await waitFor(() => expect(vi.mocked(buttons.success)).toHaveBeenCalled());
+    expect(puts[1]).toEqual({
+      url: "/api/resources/a.txt",
+      body: "saved text",
+    });
+    expect(RESOURCES["/api/resources/a.txt"].content).toBe("saved text");
+  });
+
+  it("typed after that Discard, before the save lands: unsaved, on top of the saved text", async () => {
+    reset();
+    const editor = await discardWhileSaving();
+    editor.navigateFileEnd();
+    editor.insert(", typed after Discard");
+    await putAnswered();
+    expect(shownNow()).toEqual({
+      shown: "saved text, typed after Discard",
+      clean: false,
+    });
+    vi.mocked(buttons.success).mockClear();
+    ctrlS();
+    await waitFor(() => expect(vi.mocked(buttons.success)).toHaveBeenCalled());
+    expect(puts[1]).toEqual({
+      url: "/api/resources/a.txt",
+      body: "saved text, typed after Discard",
+    });
+  });
+
+  it("that save then fails: the text it carried stays, unsaved", async () => {
+    reset();
+    try {
+      await discardWhileSaving(500);
+      await putAnswered();
+      expect(showError).toHaveBeenCalled();
+      expect({
+        ...shownNow(),
+        file: RESOURCES["/api/resources/a.txt"].content,
+      }).toEqual({
+        shown: "saved text",
+        clean: false,
+        file: "the content of a",
+      });
+      // Close asks
+      escape();
+      expect(promptNames()).toEqual(["discardEditorChanges"]);
+    } finally {
+      putStatus = 200;
+      showError.mockClear();
+    }
+  });
+
   // "Save changes" in the first question, then the second navigation asks
   // while the PUT is on its way. The save closed the question on top (the
   // second one), left the first on screen, its buttons answering nothing,
@@ -983,6 +1094,120 @@ describe("a question asked over another one", { timeout: 60_000 }, () => {
     }
   });
 });
+
+// "Save changes" in the leave question, its PUT slow (a large file, a slow
+// link): the dialog stays as it is meanwhile, and the user may take the
+// question back. When the PUT landed, the navigation that asked went on all
+// the same, and what was typed meanwhile was dropped without a question.
+describe(
+  "the leave question while its 'Save changes' is on its way",
+  { timeout: 60_000 },
+  () => {
+    afterEach(async () => {
+      hold.path = "";
+      hold.method = "GET";
+      hold.release();
+      wrapper?.unmount();
+      wrapper = null;
+      sessionStorage.clear();
+      vi.mocked(buttons.success).mockClear();
+      useLayoutStore().prompts.splice(0);
+      await router.push("/login");
+    });
+
+    // "Save changes" asked, its PUT held
+    async function savingFromTheQuestion() {
+      await open("/files/a.txt");
+      const editor = await shownEditor("the content of a");
+      editor.setValue("precious edits of a");
+      void router.push("/files/b.txt");
+      await waitFor(() =>
+        expect(promptNames()).toEqual(["discardEditorChanges"])
+      );
+      hold.method = "PUT";
+      hold.path = "/api/resources/a.txt";
+      await saveChanges();
+      await waitFor(() => expect(puts.length).toBe(1));
+      return editor;
+    }
+    const putLands = async () => {
+      hold.path = "";
+      hold.release();
+      await waitFor(() =>
+        expect(vi.mocked(buttons.success)).toHaveBeenCalled()
+      );
+      await new Promise((r) => setTimeout(r, 200));
+    };
+
+    // Cancel, Escape: the user stays, and types on
+    for (const how of ["Cancel", "Escape"] as const) {
+      it(`${how} meanwhile: the user stays, with what was typed since`, async () => {
+        reset();
+        const editor = await savingFromTheQuestion();
+        if (how === "Cancel") button("Cancel").click();
+        else escape();
+        await waitFor(() => expect(promptNames()).toEqual([]));
+        editor.navigateFileEnd();
+        editor.insert(", typed after " + how);
+        await putLands();
+        expect({
+          route: currentPath(),
+          prompts: promptNames(),
+          shown: isAce() ? ace.edit(editorEl()!).getValue() : null,
+          file: RESOURCES["/api/resources/a.txt"].content,
+        }).toEqual({
+          route: "/files/a.txt",
+          prompts: [],
+          shown: "precious edits of a, typed after " + how,
+          file: "precious edits of a",
+        });
+        // what was typed since is not saved: Close asks
+        escape();
+        expect(promptNames()).toEqual(["discardEditorChanges"]);
+      });
+    }
+
+    // The question still open, but text typed while the PUT was on its way
+    // (focus can leave the dialog with Tab): that is not saved, so the
+    // question is asked again instead of leaving.
+    it("typed meanwhile, the question still open: asked again", async () => {
+      reset();
+      const editor = await savingFromTheQuestion();
+      editor.navigateFileEnd();
+      editor.insert(", typed meanwhile");
+      await putLands();
+      expect({
+        route: currentPath(),
+        prompts: promptNames(),
+        file: RESOURCES["/api/resources/a.txt"].content,
+      }).toEqual({
+        route: "/files/a.txt",
+        prompts: ["discardEditorChanges"],
+        file: "precious edits of a",
+      });
+      // the new question answers the same navigation
+      button("Discard").click();
+      await waitFor(() => expect(currentPath()).toBe("/files/b.txt"));
+      expect(promptNames()).toEqual([]);
+    });
+
+    // control: answered, nothing typed since: saved, then left
+    it("nothing typed meanwhile, the question still open: saved, then left", async () => {
+      reset();
+      await savingFromTheQuestion();
+      await putLands();
+      expect({
+        route: currentPath(),
+        prompts: promptNames(),
+        file: RESOURCES["/api/resources/a.txt"].content,
+      }).toEqual({
+        route: "/files/b.txt",
+        prompts: [],
+        file: "precious edits of a",
+      });
+    });
+  }
+);
 
 // The session ends (another request refused, or the inactivity logout)
 // while a PUT sent before is on its way, and the PUT then succeeds. The

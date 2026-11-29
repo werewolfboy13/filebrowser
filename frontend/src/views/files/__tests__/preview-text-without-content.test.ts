@@ -70,25 +70,17 @@ const en = JSON.parse(
 
 let wrapper: VueWrapper | null = null;
 
-// What the preview shows of notes.txt (42 bytes), sent as this type and
-// without its content, to a user who may modify it and may download it or
-// not.
-async function previewOf(type: string, download: boolean, name = "notes.txt") {
+function signIn(download: boolean) {
   setActivePinia(createPinia());
   useAuthStore().user = {
     id: 1,
     perm: { modify: true, download },
   } as any;
-  useFileStore().req = {
-    name,
-    path: "/" + name,
-    url: "/files/" + name,
-    type,
-    extension: "." + name.split(".").pop(),
-    isDir: false,
-    items: [],
-    size: 42,
-  } as any;
+}
+
+// What the preview shows of this file.
+async function show(req: Resource) {
+  useFileStore().req = req;
   wrapper = mount(Preview, {
     attachTo: document.body,
     global: {
@@ -115,8 +107,26 @@ async function previewOf(type: string, download: boolean, name = "notes.txt") {
   };
 }
 
+// What the preview shows of notes.txt (42 bytes), sent as this type and
+// without its content, to a user who may modify it and may download it or
+// not.
+async function previewOf(type: string, download: boolean, name = "notes.txt") {
+  signIn(download);
+  return show({
+    name,
+    path: "/" + name,
+    url: "/files/" + name,
+    type,
+    extension: "." + name.split(".").pop(),
+    isDir: false,
+    items: [],
+    size: 42,
+  } as any);
+}
+
 describe("the preview of a text file sent without its content", () => {
   afterEach(() => {
+    vi.unstubAllGlobals();
     wrapper?.unmount();
     wrapper = null;
     document.body.innerHTML = "";
@@ -136,8 +146,39 @@ describe("the preview of a text file sent without its content", () => {
     });
   });
 
+  // As the real api/files.ts asks for it and the server answers
+  // (resourceGetHandler, http/resource.go): a name ending in ".csv" was
+  // asked for with X-Encoding: true, which the server refuses without
+  // Download permission (202, plain text): "Something really went wrong".
   it("the same for a CSV file, instead of an empty table", async () => {
-    expect(await previewOf("text", false, "table.csv")).toEqual({
+    signIn(false);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: any, init?: any) =>
+        init?.headers?.["X-Encoding"] === "true"
+          ? new Response("202 Accepted\n", {
+              status: 202,
+              headers: { "Content-Type": "text/plain; charset=utf-8" },
+            })
+          : new Response(
+              JSON.stringify({
+                name: "table.csv",
+                path: "/table.csv",
+                type: "text",
+                extension: ".csv",
+                isDir: false,
+                size: 42,
+                modified: "2026-11-18T10:00:00Z",
+                mode: 420,
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            )
+      )
+    );
+    const { fetch: fetchResource } =
+      await vi.importActual<typeof import("@/api/files")>("@/api/files");
+    const req = await fetchResource("/files/table.csv");
+    expect(await show(req)).toEqual({
       text: "files.noPreviewWithoutDownload",
       links: 0,
     });
