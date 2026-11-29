@@ -464,16 +464,26 @@ describe("Save, Close and Back in the editor", { timeout: 60_000 }, () => {
     reset();
     await open("/files/a.txt");
     const editor = await shownEditor("the content of a");
-    editor.navigateFileEnd();
-    editor.execCommand("insertstring", "x");
-    editor.execCommand("insertstring", "y");
-    ctrlS();
-    await waitFor(() => expect(vi.mocked(buttons.success)).toHaveBeenCalled());
-    expect(puts).toEqual([
-      { url: "/api/resources/a.txt", body: "the content of axy" },
-    ]);
-    // Ace adds a key typed soon after the last ones to the same undo step
-    editor.execCommand("insertstring", "z");
+    // Ace adds a key typed within 2 s of the last ones to the same undo
+    // step, by Date.now(): the clock stands still for the three keys, or a
+    // slow builder would start a new step by itself and the test would pass
+    // without the fix.
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
+    try {
+      editor.navigateFileEnd();
+      editor.execCommand("insertstring", "x");
+      editor.execCommand("insertstring", "y");
+      ctrlS();
+      await waitFor(() =>
+        expect(vi.mocked(buttons.success)).toHaveBeenCalled()
+      );
+      expect(puts).toEqual([
+        { url: "/api/resources/a.txt", body: "the content of axy" },
+      ]);
+      editor.execCommand("insertstring", "z");
+    } finally {
+      now.mockRestore();
+    }
     expect(editor.getValue()).toBe("the content of axyz");
     escape();
     expect(promptNames()).toEqual(["discardEditorChanges"]);
