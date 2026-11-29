@@ -708,3 +708,56 @@ describe("leaving the files with unsaved text", { timeout: 60_000 }, () => {
     }
   });
 });
+
+// The session ends (another request refused, or the inactivity logout)
+// while a PUT sent before is on its way, and the PUT then succeeds. The
+// logout kept the editor's text, including what was typed after Save; the
+// save, answered once the editor was gone, dropped it, and the file holds
+// only the saved part.
+describe(
+  "a forced logout while a save is on its way",
+  { timeout: 60_000 },
+  () => {
+    afterEach(async () => {
+      hold.path = "";
+      hold.method = "GET";
+      hold.release();
+      wrapper?.unmount();
+      wrapper = null;
+      sessionStorage.clear();
+      vi.mocked(buttons.success).mockClear();
+      useLayoutStore().prompts.splice(0);
+      await router.push("/login");
+    });
+
+    it("keeps the text typed after Save", async () => {
+      reset();
+      await open("/files/a.txt");
+      const editor = await shownEditor("the content of a");
+      editor.setValue("saved text");
+      hold.method = "PUT";
+      hold.path = "/api/resources/a.txt";
+      ctrlS();
+      editor.navigateFileEnd();
+      editor.insert(", typed meanwhile");
+      logout(undefined, useAuthStore().jwt);
+      await waitFor(() =>
+        expect(router.currentRoute.value.path).toBe("/login")
+      );
+      const typed = {
+        path: "/files/a.txt",
+        content: "saved text, typed meanwhile",
+        base: fingerprint("the content of a"),
+      };
+      expect(kept()).toEqual([typed]);
+      // the server answers the save
+      hold.path = "";
+      hold.release();
+      await waitFor(() =>
+        expect(vi.mocked(buttons.success)).toHaveBeenCalled()
+      );
+      expect(RESOURCES["/api/resources/a.txt"].content).toBe("saved text");
+      expect(kept()).toEqual([typed]);
+    });
+  }
+);

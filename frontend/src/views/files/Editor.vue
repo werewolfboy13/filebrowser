@@ -394,7 +394,10 @@ const save = async (throwError?: boolean) => {
     await api.put(filePath, content);
     baseContent = content;
     undoManager.markClean(revision);
-    if (!keptPending) dropUnsaved(filePath);
+    // Not once unmounted: a forced logout since kept the editor's text,
+    // which may hold what was typed after this save began. (If it is only
+    // what was saved, opening the file again drops it without asking.)
+    if (!keptPending && !unmounted) dropUnsaved(filePath);
     buttons.success(button);
   } catch (e: any) {
     buttons.done(button);
