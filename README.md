@@ -21,7 +21,7 @@ Two classes of issue are known and not fixed. [SECURITY.md](SECURITY.md#known-li
 
 However you run File Browser:
 
-- **Do not expose it directly to the internet.** Put it behind a reverse proxy that terminates TLS and performs its own authentication.
+- **Do not expose it directly to the internet.** Put it behind a reverse proxy that terminates TLS and performs its own authentication. [`compose.caddy.yaml`](compose.caddy.yaml) adds Caddy as that proxy, for the TLS part and not for the authentication: see [Reverse Proxy With Caddy](docs/deployment.md#reverse-proxy-with-caddy).
 - **Keep the command runner disabled.** It is off by default, so leave it off. See [`docs/command-execution.md`](docs/command-execution.md).
 - **Run it unprivileged, inside a container**, with only the directory you intend to serve mounted into it.
 

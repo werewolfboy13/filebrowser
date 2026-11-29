@@ -4,8 +4,9 @@
 #
 # The image is built on Docker Hardened Images, which need a `docker login dhi.io` to pull.
 #
-# This is all that one File Browser instance needs. compose.redis.yaml adds the Redis that
-# several instances share.
+# This is all that one File Browser instance needs. compose.caddy.yaml adds Caddy in front of it,
+# as the reverse proxy with TLS, and compose.redis.yaml adds the Redis that several instances
+# share.
 
 name: filebrowser
 
@@ -39,8 +40,8 @@ services:
     pids_limit: 256
     tmpfs:
       - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
-    # Only reachable from this machine: put a reverse proxy with TLS in front of it, or change the
-    # address to publish it as it is.
+    # Only reachable from this machine: put a reverse proxy with TLS in front of it, which is what
+    # compose.caddy.yaml does, or change the address to publish it as it is.
     ports:
       - '127.0.0.1:${FILEBROWSER_PORT:-8000}:80'
     # The files to serve, the settings and the database.
