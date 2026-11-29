@@ -347,6 +347,41 @@ describe("Save, Close and Back in the editor", { timeout: 60_000 }, () => {
     expect(RESOURCES["/api/resources/b.csv"].content).toBe("b1,b2");
   });
 
+  // Two jumps in the history while a file loads slowly (the Back and
+  // Forward buttons' menus): from a.csv's preview to b.csv?edit=true, then
+  // to a.csv?edit=true before b.csv has arrived. The Editor mounted for
+  // b.csv (keyed by the file still shown, a.csv) is kept, and gets a.csv's
+  // text: it saved that over b.csv.
+  it("saves the text it shows to the file it was fetched for, not to one asked for before", async () => {
+    reset();
+    await open("/files/a.csv");
+    await waitFor(() =>
+      expect(document.getElementById("preview")).not.toBe(null)
+    );
+    hold.path = "/api/resources/b.csv";
+    void router.push("/files/b.csv?edit=true");
+    await waitFor(() => {
+      expect(useLayoutStore().loading).toBe(true);
+      expect(editorMounted()).toBe(true);
+    });
+    await router.push("/files/a.csv?edit=true");
+    const editor = await shownEditor("a1,a2");
+    editor.setValue("a1,a2\nadded to a");
+    ctrlS();
+    await waitFor(() => expect(vi.mocked(buttons.success)).toHaveBeenCalled());
+    expect({
+      route: currentPath(),
+      puts,
+      a: RESOURCES["/api/resources/a.csv"].content,
+      b: RESOURCES["/api/resources/b.csv"].content,
+    }).toEqual({
+      route: "/files/a.csv?edit=true",
+      puts: [{ url: "/api/resources/a.csv", body: "a1,a2\nadded to a" }],
+      a: "a1,a2\nadded to a",
+      b: "b1,b2",
+    });
+  });
+
   it("a file the user emptied is saved empty, on purpose", async () => {
     reset();
     await open("/files/a.txt");

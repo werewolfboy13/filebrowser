@@ -125,9 +125,10 @@ const { t } = useI18n();
 
 const route = useRoute();
 const router = useRouter();
-// The file this editor was opened for: what it saves and keeps, whatever
-// the route says by then.
-const filePath = route.path;
+// The file whose text this editor holds: what it saves and keeps, whatever
+// the route says by then. Until that text has arrived, the file it was
+// opened for (see initEditor).
+let filePath = route.path;
 
 const editor = ref<Ace.Editor | null>(null);
 const fontSize = ref(parseInt(localStorage.getItem("editorFontSize") || "14"));
@@ -294,6 +295,12 @@ const initEditor = (req: Resource | null) => {
   // an empty text, and a save would write that over the file. No editor, no
   // Save (nor Ctrl+S, nor a question on leaving).
   if (req === null || !hasText(req)) return;
+  // The file this text is of: it was fetched for the latest route, which
+  // need not be the one this editor was opened for (a second jump in the
+  // history while the first file loaded keeps this editor, and brings
+  // another file's text). (api.fetch always sets url; the fallback is for a
+  // resource built by hand.)
+  filePath = req.url ?? filePath;
   const fileContent = req.content ?? "";
   baseContent = fileContent;
   editor.value = ace.edit("editor", {
