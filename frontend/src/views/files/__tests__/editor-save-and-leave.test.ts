@@ -984,6 +984,120 @@ describe("a question asked over another one", { timeout: 60_000 }, () => {
   });
 });
 
+// "Save changes" in the leave question, its PUT slow (a large file, a slow
+// link): the dialog stays as it is meanwhile, and the user may take the
+// question back. When the PUT landed, the navigation that asked went on all
+// the same, and what was typed meanwhile was dropped without a question.
+describe(
+  "the leave question while its 'Save changes' is on its way",
+  { timeout: 60_000 },
+  () => {
+    afterEach(async () => {
+      hold.path = "";
+      hold.method = "GET";
+      hold.release();
+      wrapper?.unmount();
+      wrapper = null;
+      sessionStorage.clear();
+      vi.mocked(buttons.success).mockClear();
+      useLayoutStore().prompts.splice(0);
+      await router.push("/login");
+    });
+
+    // "Save changes" asked, its PUT held
+    async function savingFromTheQuestion() {
+      await open("/files/a.txt");
+      const editor = await shownEditor("the content of a");
+      editor.setValue("precious edits of a");
+      void router.push("/files/b.txt");
+      await waitFor(() =>
+        expect(promptNames()).toEqual(["discardEditorChanges"])
+      );
+      hold.method = "PUT";
+      hold.path = "/api/resources/a.txt";
+      await saveChanges();
+      await waitFor(() => expect(puts.length).toBe(1));
+      return editor;
+    }
+    const putLands = async () => {
+      hold.path = "";
+      hold.release();
+      await waitFor(() =>
+        expect(vi.mocked(buttons.success)).toHaveBeenCalled()
+      );
+      await new Promise((r) => setTimeout(r, 200));
+    };
+
+    // Cancel, Escape: the user stays, and types on
+    for (const how of ["Cancel", "Escape"] as const) {
+      it(`${how} meanwhile: the user stays, with what was typed since`, async () => {
+        reset();
+        const editor = await savingFromTheQuestion();
+        if (how === "Cancel") button("Cancel").click();
+        else escape();
+        await waitFor(() => expect(promptNames()).toEqual([]));
+        editor.navigateFileEnd();
+        editor.insert(", typed after " + how);
+        await putLands();
+        expect({
+          route: currentPath(),
+          prompts: promptNames(),
+          shown: isAce() ? ace.edit(editorEl()!).getValue() : null,
+          file: RESOURCES["/api/resources/a.txt"].content,
+        }).toEqual({
+          route: "/files/a.txt",
+          prompts: [],
+          shown: "precious edits of a, typed after " + how,
+          file: "precious edits of a",
+        });
+        // what was typed since is not saved: Close asks
+        escape();
+        expect(promptNames()).toEqual(["discardEditorChanges"]);
+      });
+    }
+
+    // The question still open, but text typed while the PUT was on its way
+    // (focus can leave the dialog with Tab): that is not saved, so the
+    // question is asked again instead of leaving.
+    it("typed meanwhile, the question still open: asked again", async () => {
+      reset();
+      const editor = await savingFromTheQuestion();
+      editor.navigateFileEnd();
+      editor.insert(", typed meanwhile");
+      await putLands();
+      expect({
+        route: currentPath(),
+        prompts: promptNames(),
+        file: RESOURCES["/api/resources/a.txt"].content,
+      }).toEqual({
+        route: "/files/a.txt",
+        prompts: ["discardEditorChanges"],
+        file: "precious edits of a",
+      });
+      // the new question answers the same navigation
+      button("Discard").click();
+      await waitFor(() => expect(currentPath()).toBe("/files/b.txt"));
+      expect(promptNames()).toEqual([]);
+    });
+
+    // control: answered, nothing typed since: saved, then left
+    it("nothing typed meanwhile, the question still open: saved, then left", async () => {
+      reset();
+      await savingFromTheQuestion();
+      await putLands();
+      expect({
+        route: currentPath(),
+        prompts: promptNames(),
+        file: RESOURCES["/api/resources/a.txt"].content,
+      }).toEqual({
+        route: "/files/b.txt",
+        prompts: [],
+        file: "precious edits of a",
+      });
+    });
+  }
+);
+
 // The session ends (another request refused, or the inactivity logout)
 // while a PUT sent before is on its way, and the PUT then succeeds. The
 // logout kept the editor's text, including what was typed after Save; the

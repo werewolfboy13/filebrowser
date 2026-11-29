@@ -292,10 +292,16 @@ const askBeforeLeaving = (next: NavigationGuardNext) => {
         // not saved (the error is shown): stay, with the edits
         saved = false;
       }
+      // taken back while the save was on its way (Cancel, Escape, a click
+      // beside the dialog): the user stays, and the navigation is left
+      // unanswered, as Cancel leaves it
+      const open = layoutStore.prompts.some((prompt) => prompt.id === id);
       layoutStore.closeHover(id);
-      if (!stillAsking()) return;
-      if (saved) next();
-      else next(false);
+      if (!open || !stillAsking()) return;
+      if (!saved) next(false);
+      else if (isClean()) next();
+      // typed while the save was on its way: that is not saved, ask again
+      else askBeforeLeaving(next);
     },
   });
 };
