@@ -306,13 +306,15 @@ onBeforeRouteUpdate((to, from, next) => {
   askBeforeLeaving(next);
 });
 // Out of the files altogether (a jump in the history to the settings, say),
-// but never in the way of a logout: the session is over (a forced logout has
-// kept the text already, see utils/unsavedEdit, and a deliberate one drops
-// it). Nor of the login page: the router sends a logged-in user on from
-// there to /files/, and the question above asks then, once.
+// but never in the way of a logout: the session is over (logout() clears
+// the user before it leaves; a forced logout has kept the text already, see
+// utils/unsavedEdit, and a deliberate one drops it). A logged-in user's
+// jump to the login page asks like any other: the router then sends them
+// on to /files/, where nothing is asked again (Discard dropped the edits,
+// Save changes saved them).
 onBeforeRouteLeave((to, from, next) => {
   navigations++;
-  if (!authStore.isLoggedIn || to.name === "Login") {
+  if (!authStore.isLoggedIn) {
     next();
     return;
   }

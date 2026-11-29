@@ -754,6 +754,21 @@ describe("leaving the files with unsaved text", { timeout: 60_000 }, () => {
     }
   });
 
+  // Only a logout passes without a question: a logged-in user's jump to the
+  // login page asks too. The router sends such a user on from there to the
+  // files (the test above), but the question does not count on it.
+  it("a logged-in user's jump to the login page asks first", async () => {
+    reset();
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    expect(await leaving(() => router.push("/login"))).toEqual({
+      route: "/files/a.txt",
+      prompts: ["discardEditorChanges"],
+    });
+    expect(ace.edit(editorEl()!).getValue()).toBe("precious edits of a");
+  });
+
   // The router sends a logged-in user on from the login page to the files,
   // where the question within the files asks: once, not twice.
   it("Back to the login page asks once; Discard goes to the folder", async () => {
