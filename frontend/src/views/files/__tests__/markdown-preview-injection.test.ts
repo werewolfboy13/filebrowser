@@ -33,6 +33,7 @@ vi.mock("vue-router", () => ({
   useRoute: () => ({ path: "/files/shared/README.md", query: {} }),
   useRouter: () => ({ push: vi.fn() }),
   onBeforeRouteUpdate: vi.fn(),
+  onBeforeRouteLeave: vi.fn(),
 }));
 vi.mock("vue-i18n", async (orig) => ({
   ...(await orig<typeof import("vue-i18n")>()),

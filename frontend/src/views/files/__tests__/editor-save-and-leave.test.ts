@@ -47,7 +47,17 @@ vi.mock("@/router", async () => {
         component: () => import("@/views/Files.vue"),
         meta: { requiresAuth: true },
       },
-      { path: "/login", component: { render: () => h("p", "login") } },
+      {
+        path: "/login",
+        name: "Login",
+        component: { render: () => h("p", "login") },
+      },
+      // outside the files: a jump in the history can lead here
+      {
+        path: "/settings",
+        component: { render: () => h("p", { id: "settings" }, "settings") },
+        meta: { requiresAuth: true },
+      },
     ],
   });
   return { default: router, router };
@@ -77,7 +87,8 @@ import router from "@/router";
 import i18n from "@/i18n";
 import Prompts from "@/components/prompts/Prompts.vue";
 import buttons from "@/utils/buttons";
-import { parseToken } from "@/utils/auth";
+import { logout, parseToken } from "@/utils/auth";
+import { useAuthStore } from "@/stores/auth";
 import { useLayoutStore } from "@/stores/layout";
 import { fingerprint } from "@/utils/unsavedEdit";
 
@@ -558,3 +569,142 @@ describe(
     });
   }
 );
+
+// Leaving the files altogether (Files.vue unmounted, and the Editor with it)
+// with unsaved text: a jump in the history to the settings (the Back
+// button's history menu, Forward), Back again after Cancel in the question
+// the first Back asked, or the sidebar's Settings button, still reachable by
+// the keyboard behind the editor. Nothing asked, and the text was lost.
+describe("leaving the files with unsaved text", { timeout: 60_000 }, () => {
+  afterEach(async () => {
+    putStatus = 200;
+    wrapper?.unmount();
+    wrapper = null;
+    sessionStorage.clear();
+    vi.mocked(buttons.success).mockClear();
+    useLayoutStore().prompts.splice(0);
+    await router.push("/login");
+  });
+
+  // The route and the question once the navigation has asked or gone.
+  async function leaving(to: () => unknown) {
+    void to();
+    await waitFor(() =>
+      expect(
+        promptNames().length > 0 || !currentPath().startsWith("/files")
+      ).toBe(true)
+    );
+    return { route: currentPath(), prompts: promptNames() };
+  }
+
+  it("a jump to the settings asks first; Discard then leaves", async () => {
+    reset();
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    expect(await leaving(() => router.push("/settings"))).toEqual({
+      route: "/files/a.txt",
+      prompts: ["discardEditorChanges"],
+    });
+    button("Discard").click();
+    await waitFor(() => expect(currentPath()).toBe("/settings"));
+    expect(promptNames()).toEqual([]);
+    expect(puts).toEqual([]);
+  });
+
+  it("'Save changes' saves, then leaves", async () => {
+    reset();
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    expect(await leaving(() => router.push("/settings"))).toEqual({
+      route: "/files/a.txt",
+      prompts: ["discardEditorChanges"],
+    });
+    await saveChanges();
+    await waitFor(() => expect(currentPath()).toBe("/settings"));
+    expect(promptNames()).toEqual([]);
+    expect(puts).toEqual([
+      { url: "/api/resources/a.txt", body: "precious edits of a" },
+    ]);
+  });
+
+  it("Back, Cancel, Back again out of the files: the second Back asks too", async () => {
+    reset();
+    // the settings, then the folder, then the file
+    await open("/settings");
+    await router.push("/files/");
+    await router.push("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    expect(await leaving(() => router.back())).toEqual({
+      route: "/files/a.txt",
+      prompts: ["discardEditorChanges"],
+    });
+    // Cancel: keep editing
+    button("Cancel").click();
+    expect(promptNames()).toEqual([]);
+    expect(await leaving(() => router.back())).toEqual({
+      route: "/files/a.txt",
+      prompts: ["discardEditorChanges"],
+    });
+    expect(ace.edit(editorEl()!).getValue()).toBe("precious edits of a");
+  });
+
+  // Never in the way of a logout, nor of the login page.
+  it("a forced logout reaches the login page, and keeps the text", async () => {
+    reset();
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    logout(undefined, useAuthStore().jwt);
+    await waitFor(() => expect(router.currentRoute.value.path).toBe("/login"));
+    expect(promptNames()).toEqual([]);
+    expect(kept()).toEqual([
+      {
+        path: "/files/a.txt",
+        content: "precious edits of a",
+        base: fingerprint("the content of a"),
+      },
+    ]);
+  });
+
+  it("a deliberate logout reaches the login page", async () => {
+    reset();
+    await open("/files/a.txt");
+    const editor = await shownEditor("the content of a");
+    editor.setValue("precious edits of a");
+    logout();
+    await waitFor(() => expect(router.currentRoute.value.path).toBe("/login"));
+    expect(promptNames()).toEqual([]);
+  });
+
+  // The router sends a logged-in user on from the login page to the files,
+  // where the question within the files asks: once, not twice.
+  it("Back to the login page asks once; Discard goes to the folder", async () => {
+    reset();
+    const removeGuard = router.beforeResolve((to) =>
+      to.name === "Login" && useAuthStore().isLoggedIn
+        ? { path: "/files/" }
+        : undefined
+    );
+    try {
+      await open("/files/a.txt");
+      const editor = await shownEditor("the content of a");
+      editor.setValue("precious edits of a");
+      expect(await leaving(() => router.push("/login"))).toEqual({
+        route: "/files/a.txt",
+        prompts: ["discardEditorChanges"],
+      });
+      button("Discard").click();
+      await waitFor(() => expect(currentPath()).toBe("/files/"));
+      await new Promise((r) => setTimeout(r, 100));
+      expect({ route: currentPath(), prompts: promptNames() }).toEqual({
+        route: "/files/",
+        prompts: [],
+      });
+    } finally {
+      removeGuard();
+    }
+  });
+});

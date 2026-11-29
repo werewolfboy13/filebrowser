@@ -98,7 +98,13 @@ import { marked } from "marked";
 import markedKatex from "marked-katex-extension";
 import { inject, onBeforeUnmount, onMounted, ref, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
-import { onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
+import {
+  onBeforeRouteLeave,
+  onBeforeRouteUpdate,
+  useRoute,
+  useRouter,
+  type NavigationGuardNext,
+} from "vue-router";
 import { read, copy } from "@/utils/clipboard";
 import { hasText } from "@/utils/fileText";
 import {
@@ -233,7 +239,8 @@ onBeforeUnmount(() => {
   editor.value?.destroy();
 });
 
-onBeforeRouteUpdate((to, from, next) => {
+// Leaving this file with unsaved changes (Back, Forward, a link): ask.
+const askBeforeLeaving = (next: NavigationGuardNext) => {
   if (isClean()) {
     next();
 
@@ -242,8 +249,11 @@ onBeforeRouteUpdate((to, from, next) => {
 
   layoutStore.showHover({
     prompt: "discardEditorChanges",
+    // closed here, not left to the page that comes next (one outside the
+    // files may not close it)
     confirm: (event: Event) => {
       event.preventDefault();
+      layoutStore.closeHovers();
       next();
     },
     saveAction: async () => {
@@ -255,9 +265,25 @@ onBeforeRouteUpdate((to, from, next) => {
         next(false);
         return;
       }
+      layoutStore.closeHovers();
       next();
     },
   });
+};
+
+// To another file or folder.
+onBeforeRouteUpdate((to, from, next) => askBeforeLeaving(next));
+// Out of the files altogether (a jump in the history to the settings, say),
+// but never in the way of a logout: the session is over (a forced logout has
+// kept the text already, see utils/unsavedEdit, and a deliberate one drops
+// it). Nor of the login page: the router sends a logged-in user on from
+// there to /files/, and the question above asks then, once.
+onBeforeRouteLeave((to, from, next) => {
+  if (!authStore.isLoggedIn || to.name === "Login") {
+    next();
+    return;
+  }
+  askBeforeLeaving(next);
 });
 
 const initEditor = (req: Resource | null) => {
