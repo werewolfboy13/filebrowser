@@ -110,6 +110,29 @@ export function dropUnsaved(path?: string) {
   }
 }
 
+// A save sent before the session ended went through after it: the text kept
+// for that file (handed over by the editor that sent the save, as `from`;
+// nothing if another text is kept for it by now) was written over what that
+// save stored, `base`, not over the content it had before.
+export function rebaseUnsaved(
+  path: string,
+  from: { content: string; base: string },
+  base: string
+) {
+  try {
+    const kept = read();
+    const edit = kept?.edits.find(
+      (e) =>
+        e.path === path && e.content === from.content && e.base === from.base
+    );
+    if (!kept || !edit) return;
+    edit.base = base;
+    sessionStorage.setItem(KEY, JSON.stringify(kept));
+  } catch {
+    // left as it is: the question says the file has changed
+  }
+}
+
 // A session starts for this user: another user's text is dropped.
 export function dropUnsavedOfOthers(user: IUser | null) {
   const kept = read();

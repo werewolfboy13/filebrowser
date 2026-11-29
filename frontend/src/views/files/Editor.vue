@@ -111,6 +111,7 @@ import {
   clearUnsavedSource,
   dropUnsaved,
   fingerprint,
+  rebaseUnsaved,
   setUnsavedSource,
   unsavedFor,
 } from "@/utils/unsavedEdit";
@@ -125,9 +126,10 @@ const { t } = useI18n();
 
 const route = useRoute();
 const router = useRouter();
-// The file this editor was opened for: what it saves and keeps, whatever
-// the route says by then.
-const filePath = route.path;
+// The file whose text this editor holds: what it saves and keeps, whatever
+// the route says by then. Until that text has arrived, the file it was
+// opened for (see initEditor).
+let filePath = route.path;
 
 const editor = ref<Ace.Editor | null>(null);
 const fontSize = ref(parseInt(localStorage.getItem("editorFontSize") || "14"));
@@ -184,15 +186,19 @@ let unmounted = false;
 const isClean = () =>
   editor.value === null || editor.value.session.getUndoManager().isClean();
 
-// What a forced logout keeps of this editor (see utils/unsavedEdit).
-const unsavedSource = () =>
-  editor.value && !editor.value.session.getUndoManager().isClean()
-    ? {
-        path: filePath,
-        content: editor.value.getValue(),
-        base: fingerprint(baseContent),
-      }
-    : null;
+// What a forced logout keeps of this editor (see utils/unsavedEdit), and
+// what it took last: a save on its way then may still go through.
+let handedOver: { content: string; base: string } | null = null;
+const unsavedSource = () => {
+  if (!editor.value || editor.value.session.getUndoManager().isClean()) {
+    return null;
+  }
+  handedOver = {
+    content: editor.value.getValue(),
+    base: fingerprint(baseContent),
+  };
+  return { path: filePath, ...handedOver };
+};
 
 onMounted(() => {
   window.addEventListener("keydown", keyEvent);
@@ -239,7 +245,19 @@ onBeforeUnmount(() => {
   editor.value?.destroy();
 });
 
+// Discard in the question on leaving or closing: the edits are dropped
+// before the navigation is on its way, which the router may not take (a
+// newer one replaced it): the editor then shows the file's text, not edits
+// it counts as saved.
+const discard = () => {
+  editor.value?.setValue(baseContent, -1);
+  editor.value?.session.getUndoManager().reset();
+};
+
 // Leaving this file with unsaved changes (Back, Forward, a link): ask.
+// Every navigation that reaches this editor's guards counts here: the
+// router takes one at a time, and a newer one drops the one before it.
+let navigations = 0;
 const askBeforeLeaving = (next: NavigationGuardNext) => {
   if (isClean()) {
     next();
@@ -247,42 +265,56 @@ const askBeforeLeaving = (next: NavigationGuardNext) => {
     return;
   }
 
-  layoutStore.showHover({
+  const navigation = navigations;
+  // the navigation that asked is still the router's (not dropped for a
+  // newer one, nor gone with the editor after a logout): next(false) to a
+  // dropped one would abort it, and the router would then step the history
+  // of a dropped Back forward again
+  const stillAsking = () => !unmounted && navigation === navigations;
+  // This question only, closed here (a page outside the files may not close
+  // it), not whichever is on top: another may have been asked since.
+  const id = layoutStore.showHover({
     prompt: "discardEditorChanges",
-    // closed here, not left to the page that comes next (one outside the
-    // files may not close it)
     confirm: (event: Event) => {
       event.preventDefault();
-      // discarded, as Close's Discard does: if the router sends this
-      // navigation on elsewhere (to /403, say), it does not ask again
-      editor.value?.session.getUndoManager().reset();
-      layoutStore.closeHovers();
-      next();
+      // if the router sends this navigation on elsewhere (to /403, say), it
+      // does not ask again; if it no longer takes it (another one since),
+      // the user stays, with the file's text
+      discard();
+      layoutStore.closeHover(id);
+      if (stillAsking()) next();
     },
     saveAction: async () => {
+      let saved = true;
       try {
         await save(true);
       } catch {
         // not saved (the error is shown): stay, with the edits
-        layoutStore.closeHovers();
-        next(false);
-        return;
+        saved = false;
       }
-      layoutStore.closeHovers();
-      next();
+      layoutStore.closeHover(id);
+      if (!stillAsking()) return;
+      if (saved) next();
+      else next(false);
     },
   });
 };
 
 // To another file or folder.
-onBeforeRouteUpdate((to, from, next) => askBeforeLeaving(next));
+onBeforeRouteUpdate((to, from, next) => {
+  navigations++;
+  askBeforeLeaving(next);
+});
 // Out of the files altogether (a jump in the history to the settings, say),
-// but never in the way of a logout: the session is over (a forced logout has
-// kept the text already, see utils/unsavedEdit, and a deliberate one drops
-// it). Nor of the login page: the router sends a logged-in user on from
-// there to /files/, and the question above asks then, once.
+// but never in the way of a logout: the session is over (logout() clears
+// the user before it leaves; a forced logout has kept the text already, see
+// utils/unsavedEdit, and a deliberate one drops it). A logged-in user's
+// jump to the login page asks like any other: the router then sends them
+// on to /files/, where nothing is asked again (Discard dropped the edits,
+// Save changes saved them).
 onBeforeRouteLeave((to, from, next) => {
-  if (!authStore.isLoggedIn || to.name === "Login") {
+  navigations++;
+  if (!authStore.isLoggedIn) {
     next();
     return;
   }
@@ -294,6 +326,12 @@ const initEditor = (req: Resource | null) => {
   // an empty text, and a save would write that over the file. No editor, no
   // Save (nor Ctrl+S, nor a question on leaving).
   if (req === null || !hasText(req)) return;
+  // The file this text is of: it was fetched for the latest route, which
+  // need not be the one this editor was opened for (a second jump in the
+  // history while the first file loaded keeps this editor, and brings
+  // another file's text). (api.fetch always sets url; the fallback is for a
+  // resource built by hand.)
+  filePath = req.url ?? filePath;
   const fileContent = req.content ?? "";
   baseContent = fileContent;
   editor.value = ace.edit("editor", {
@@ -399,8 +437,18 @@ const save = async (throwError?: boolean) => {
     undoManager.markClean(revision);
     // Not once unmounted: a forced logout since kept the editor's text,
     // which may hold what was typed after this save began. (If it is only
-    // what was saved, opening the file again drops it without asking.)
-    if (!keptPending && !unmounted) dropUnsaved(filePath);
+    // what was saved, opening the file again drops it without asking.) That
+    // text was written over what this save stored: the question on opening
+    // the file again must not say someone else changed it.
+    if (unmounted) {
+      if (handedOver !== null) {
+        const base = fingerprint(content);
+        rebaseUnsaved(filePath, handedOver, base);
+        handedOver = { ...handedOver, base };
+      }
+    } else if (!keptPending) {
+      dropUnsaved(filePath);
+    }
     buttons.success(button);
   } catch (e: any) {
     buttons.done(button);
@@ -429,7 +477,7 @@ const close = () => {
       prompt: "discardEditorChanges",
       confirm: (event: Event) => {
         event.preventDefault();
-        editor.value?.session.getUndoManager().reset();
+        discard();
         finishClose();
       },
       saveAction: async () => {

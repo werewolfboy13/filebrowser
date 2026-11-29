@@ -103,6 +103,18 @@
             <span>{{ size }}%</span>
           </div>
         </div>
+        <!-- a text file whose content the server did not send (see
+             hasText): it does so only to a user who may download it -->
+        <div v-else-if="isTextWithoutContent" class="info">
+          <div class="title">
+            <i class="material-icons">feedback</i>
+            {{
+              authStore.user?.perm.download
+                ? $t("files.noPreview")
+                : $t("files.noPreviewWithoutDownload")
+            }}
+          </div>
+        </div>
         <CsvViewer v-else-if="isCsv" :content="csvContent" :error="csvError" />
         <div
           v-else-if="fileStore.req?.type == 'image' && imageUnavailable"
@@ -213,6 +225,7 @@ import { getTheme } from "@/utils/theme";
 import { isTypingTarget } from "@/utils/keyboard";
 import { protectChapters } from "@/utils/epub";
 import { useI18n } from "vue-i18n";
+import { hasText } from "@/utils/fileText";
 
 // CSV file size limit for preview (5MB)
 // Prevents browser memory issues with large files
@@ -332,6 +345,12 @@ const previewUrl = computed(() => {
 const isPdf = computed(() => fileStore.req?.extension.toLowerCase() == ".pdf");
 const isEpub = computed(
   () => fileStore.req?.extension.toLowerCase() == ".epub"
+);
+const isTextWithoutContent = computed(
+  () =>
+    (fileStore.req?.type === "text" ||
+      fileStore.req?.type === "textImmutable") &&
+    !hasText(fileStore.req)
 );
 const isCsv = computed(
   () =>
