@@ -36,8 +36,9 @@
 	#
 	# The lines for `headers` and the second `uri` are for entries that the `debug` option
 	# adds. An access log that is turned on with the one word `log` in the site block goes
-	# through this filter as well. A `log` with a block of its own, whatever is in it, does
-	# not, and takes the error entries with it: it needs these `format` lines in its block.
+	# through this filter as well. A `log` with a block of its own that has anything in it
+	# writes the access entries without it: it needs these `format` lines in its block. The
+	# error entries stay in this log, filtered.
 	log default {
 		format filter {
 			wrap json
