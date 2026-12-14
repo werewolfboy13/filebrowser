@@ -1,3 +1,7 @@
+> [!WARNING]
+>
+> **This fork is archived and no longer maintained.** It gets no further changes, releases or security fixes, and no image was ever published from it. For an actively developed File Browser, use [FileBrowser Quantum](https://github.com/gtsteffaniak/filebrowser) instead.
+
 > [!NOTE]
 >
 > **This is a community-maintained fork of [File Browser](https://github.com/filebrowser/filebrowser).** It continues from v2.63.23, the last release of the original project, which was archived on 2026-09-01 and gets no further releases or fixes. Nothing here is published by that project, and its downloads, such as the `filebrowser/filebrowser` images on Docker Hub, do not have the changes made here. The fork lives at [github.com/werewolfboy13/filebrowser](https://github.com/werewolfboy13/filebrowser): its issues, its releases and its security reports belong there.
